@@ -32,20 +32,15 @@ Wichtig: So gespeichert, liegt der Lernstand nur in diesem Browser auf diesem PC
 - Liest du später eine neuere Fassung derselben Datei ein (gleicher Name, anderes Datum vorne), ersetzt sie die alte. Dein Lernstand bleibt erhalten, solange die Überschrift bzw. die Kartenfrage gleich bleibt.
 - Karten werden im RemNote-Format gelesen (`Frage→Antwort` und `Frage>>>` mit eingerückten Antworten). Karten mit leerer Rückseite zeigt die App unter „Daten“ als Warnung an.
 
-## Handy und PC abgleichen (noch nicht eingerichtet)
+## Handy und PC abgleichen
 
-Vorschlag, beides kostenlos:
+- **Adresse der App:** https://schnabel4u.github.io/lernplattform/ (GitHub Pages, Repository `Schnabel4u/lernplattform`, öffentlich, enthält nur den Programmcode).
+- **Abgleich:** über deine Dropbox, Dropbox-App „Lernplattform-Schwerpunkt“ (nur eigener App-Ordner `Apps/Lernplattform-Schwerpunkt`).
+- **Einmal pro Gerät:** App über die Adresse öffnen ⇒ **Daten** ⇒ **Mit Dropbox verbinden** ⇒ bei Dropbox „Zulassen“.
+- **Handy:** Browser-Menü ⇒ **Zum Startbildschirm hinzufügen**.
+- **Code ändern:** geänderte Dateien in diesem Ordner auf GitHub hochladen; die App lädt die neue Fassung beim nächsten Öffnen.
 
-- **Die App selbst** liegt auf **GitHub Pages** (kostenlose Internetadresse, z. B. `https://schnabel4u.github.io/lernplattform/`). Dort liegt nur der Programmcode, **keine** Skripte, Karten oder Lernstände.
-- **Deine Daten** gleicht die App über **deine eigene Dropbox** ab. Sie bekommt dort nur einen eigenen Ordner `Apps/Lernplattform` und sieht den Rest deiner Dropbox nicht. Es gibt keinen fremden Server dazwischen.
-
-Dafür nötig (erst nach deinem OK):
-1. Code in ein neues GitHub-Repository legen und GitHub Pages einschalten. Hinweis: Bei kostenlosen Konten ist das Repository öffentlich sichtbar – es enthält aber nur den Code.
-2. Auf `dropbox.com/developers/apps` eine „App“ anlegen: *Scoped access* ⇒ *App folder*, Name z. B. „Lernplattform“, unter *Permissions* `files.content.read` und `files.content.write` anhaken, unter *Redirect URIs* die Pages-Adresse eintragen. Den **App key** kopieren.
-3. Die App im Handy-Browser öffnen ⇒ **Daten** ⇒ App key einfügen ⇒ **Mit Dropbox verbinden**. Dasselbe am PC (über die Internetadresse, nicht über die lokale Datei).
-4. Auf dem Handy: Browser-Menü ⇒ **Zum Startbildschirm hinzufügen**. Dann startet die App wie eine normale App, auch offline.
-
-Bis dahin geht der Abgleich von Hand: **Daten ⇒ Sicherung herunterladen** auf dem einen Gerät, **Sicherung einspielen** auf dem anderen.
+Ohne Verbindung geht der Abgleich von Hand: **Daten ⇒ Sicherung herunterladen** auf dem einen Gerät, **Sicherung einspielen** auf dem anderen.
 
 ## Technik in einem Satz
 
