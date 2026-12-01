@@ -1,0 +1,710 @@
+/* Oberfläche: Heute, Themenbaum, Skript, Mindmap, Fälle, Karten, Inbox, Statistik, Daten. */
+(function (LP) {
+  const $ = s => document.querySelector(s);
+  const esc = LP.esc, md = LP.md, srs = LP.srs;
+  const app = $('#app');
+  LP.ui = { fach: localStorage.getItem('lp.fach') || 'alle' };
+  const S = {}; // flüchtiger Zustand der Ansichten
+
+  // ---------- Grundfunktionen
+  function settings() { return Object.assign({ newPerDay: 20, examDate: '2027-03-03' }, LP.db.get('settings') || {}); }
+  function saveSettings(patch) { LP.db.put(Object.assign({}, settings(), patch, { id: 'settings', kind: 'settings' })); }
+  const inFach = r => LP.ui.fach === 'alle' || r.fach === LP.ui.fach;
+  const faecher = () => LP.FAECHER.filter(f => LP.ui.fach === 'alle' || f.id === LP.ui.fach);
+  const st = (type, id) => LP.db.get('st:' + type + ':' + id);
+  function setSt(type, id, patch) {
+    const old = st(type, id) || { id: 'st:' + type + ':' + id, kind: 'state', type, item: id };
+    return LP.db.put(Object.assign({}, old, patch));
+  }
+  function log(type, item, grade, extra) {
+    const rec = LP.db.get(item) || {};
+    LP.db.put(Object.assign({ id: 'L:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: 'log', t: Date.now(), type, item, grade,
+      fach: rec.fach, gebiet: rec.gebiet }, extra || {}));
+  }
+  const now = () => Date.now();
+  const fmtDate = t => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const gName = id => (LP.gebiet(id) || { name: '–' }).name;
+  function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3200); }
+  const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+  function bar(a, b, cls) { return `<div class="bar ${cls || ''}" title="${a} von ${b}"><span style="width:${pct(a, b)}%"></span></div>`; }
+
+  let C = null;
+  function invalidate() { C = null; }
+  LP.db.onChange(r => { if (['topic', 'source', 'card', 'case'].includes(r.kind)) C = null; });
+  function cache() {
+    if (C) return C;
+    const fIdx = id => LP.FAECHER.findIndex(f => f.id === id);
+    const gIdx = id => { const f = LP.fach(LP.gebietFach(id)); return f ? f.gebiete.findIndex(g => g.id === id) : 99; };
+    const srcs = LP.db.all('source').sort((a, b) => fIdx(a.fach) - fIdx(b.fach) || gIdx(a.gebiet) - gIdx(b.gebiet) || a.key.localeCompare(b.key));
+    const rank = new Map(srcs.map((s, i) => [s.id, i]));
+    const topics = LP.db.all('topic').sort((a, b) => (rank.get(a.source) || 0) - (rank.get(b.source) || 0) || a.order - b.order);
+    const kids = new Map();
+    topics.forEach(t => { if (!kids.has(t.parent)) kids.set(t.parent, []); kids.get(t.parent).push(t); });
+    const chapters = topics.filter(t => t.chapter);
+    const chapterOf = new Map();
+    chapters.forEach(ch => { (function w(t) { chapterOf.set(t.id, ch.id); (kids.get(t.id) || []).forEach(w); })(ch); });
+    const cards = LP.db.all('card').sort((a, b) => (rank.get(a.source) || 0) - (rank.get(b.source) || 0) || a.order - b.order);
+    const cases = LP.db.all('case').sort((a, b) => (rank.get(a.source) || 0) - (rank.get(b.source) || 0) || a.order - b.order);
+    C = { srcs, rank, topics, kids, chapters, chapterOf, cards, cases };
+    return C;
+  }
+
+  // ---------- Lernlogik
+  const isRead = chId => !!(st('read', chId) || {}).readAt;
+  const mmState = chId => st('mm', chId);
+  function cardDue(c, end) { const s = st('card', c.id); return s && s.reps !== undefined && s.last && !s.suspended && s.due <= end; }
+  function cardNew(c) { const s = st('card', c.id); return !s || (!s.last && !s.suspended); }
+  function newToday() { const a = srs.startOfDay(now()); return LP.db.all('log').filter(l => l.type === 'card' && l.neu && l.t >= a).length; }
+  function cardPool(scope) { return cache().cards.filter(c => (scope && scope !== 'alle') ? c.source === scope : inFach(c)); }
+  function dueCards(scope) { const e = srs.endOfDay(now()); return cardPool(scope).filter(c => cardDue(c, e)).sort((a, b) => st('card', a.id).due - st('card', b.id).due); }
+  function newCards(scope) { const left = Math.max(0, settings().newPerDay - newToday()); return cardPool(scope).filter(cardNew).slice(0, left); }
+  function mmDue() { const e = srs.endOfDay(now()); return cache().chapters.filter(ch => inFach(ch)).filter(ch => { const s = mmState(ch.id); return s && s.due <= e; }); }
+  const readGebiete = () => new Set(cache().chapters.filter(c => isRead(c.id)).map(c => c.gebiet));
+  function caseList(gebiet, onlyRead) {
+    const rg = onlyRead ? readGebiete() : null;
+    return cache().cases.filter(c => inFach(c) && (!gebiet || gebiet === 'alle' || c.gebiet === gebiet) && (!rg || rg.has(c.gebiet)));
+  }
+  function pickCase(gebiet, onlyRead) {
+    const list = caseList(gebiet, onlyRead);
+    if (!list.length) return null;
+    const t = srs.endOfDay(now());
+    const due = list.filter(c => { const s = st('case', c.id); return s && s.due <= t; });
+    const fresh = list.filter(c => !st('case', c.id));
+    const pool = due.length ? due : fresh.length ? fresh : list;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  // ---------- Ansichten
+  const views = {};
+
+  views.heute = () => {
+    const s = settings();
+    const days = Math.ceil((new Date(s.examDate + 'T00:00:00') - srs.startOfDay(now())) / srs.DAY);
+    if (!LP.db.count('source')) return `
+      <section class="hero"><h1>Willkommen</h1><p>Noch ist nichts eingelesen. So geht es los:</p>
+      <ol><li>Unten auf <b>Daten</b> tippen.</li><li>Den Ordner <b>Schwerpunkt-IPR</b> oder <b>Schwerpunkt-Arbeitsrecht</b> auswählen (oder einzelne .md-Dateien).</li>
+      <li>Auf <b>Einlesen</b> tippen. Deine Originale bleiben unverändert, nichts wird hochgeladen.</li></ol>
+      <a class="btn primary" href="#/daten">Zu „Daten“</a></section>`;
+    const due = dueCards().length, nw = newCards().length;
+    const mms = mmDue();
+    const nextRead = faecher().map(f => ({ f, ch: cache().chapters.find(c => c.fach === f.id && !isRead(c.id)) })).filter(x => x.ch);
+    const openNotes = LP.db.all('note').filter(n => n.status === 'offen' && inFach(n)).length;
+    const fall = pickCase('alle', true);
+    return `
+      <section class="countdown"><b>${days > 0 ? days : 0}</b> Tage bis zur ersten Schwerpunktklausur (${fmtDate(new Date(s.examDate + 'T00:00:00'))})</section>
+      <div class="grid">
+        <article class="tile"><h3>1 · Skript lesen</h3>
+          ${nextRead.length ? nextRead.map(x => `<p><span class="tag">${esc(x.f.name)}</span> <a href="#/thema/${x.ch.id}">${esc(x.ch.title)}</a></p>`).join('') : '<p class="muted">Alles einmal gelesen.</p>'}
+        </article>
+        <article class="tile"><h3>2 · Mindmaps wiederholen</h3>
+          ${mms.length ? '<ul class="plain">' + mms.slice(0, 6).map(c => `<li><a href="#/mindmap/${c.id}">${esc(c.title)}</a></li>`).join('') + '</ul>' + (mms.length > 6 ? `<p class="muted">… und ${mms.length - 6} weitere</p>` : '') : '<p class="muted">Heute keine fällig. Mindmaps werden fällig, sobald du ein Kapitel als gelesen markierst.</p>'}
+        </article>
+        <article class="tile"><h3>3 · Fall lösen</h3>
+          ${fall ? `<p>Ein Fall aus den Gebieten, die du schon gelesen hast.</p><a class="btn" href="#/fall/${fall.id}">Fall ziehen</a>` : '<p class="muted">Fälle erscheinen hier, sobald du ein Kapitel gelesen und eine Fallsammlung eingelesen hast.</p><a href="#/faelle">Alle Fälle</a>'}
+        </article>
+        <article class="tile"><h3>4 · Karten</h3>
+          <p><b>${due}</b> fällig, <b>${nw}</b> neu</p>
+          ${due + nw ? '<a class="btn primary" href="#/lernen/alle">Jetzt lernen</a>' : '<p class="muted">Für heute erledigt.</p>'}
+        </article>
+        <article class="tile"><h3>Inbox</h3>
+          <p>${openNotes ? `<b>${openNotes}</b> Notiz${openNotes > 1 ? 'en' : ''} noch nicht zugeordnet` : 'Leer'}</p><a href="#/inbox">Zur Inbox</a>
+        </article>
+      </div>`;
+  };
+
+  function gebietSummary(g) {
+    const c = cache();
+    const chs = c.chapters.filter(x => x.gebiet === g.id);
+    const read = chs.filter(x => isRead(x.id)).length, mm = chs.filter(x => (mmState(x.id) || {}).reps > 0).length;
+    const cases = c.cases.filter(x => x.gebiet === g.id), cs = cases.filter(x => st('case', x.id)).length;
+    const cards = c.cards.filter(x => x.gebiet === g.id), cl = cards.filter(x => (st('card', x.id) || {}).last).length;
+    // Mindmap beherrscht: Gliederungspunkte aus Mindmaps, die mit „Gut“/„Sicher“ wiederholt wurden (halb bei „Lückenhaft“), ohne ⚑-Punkte
+    let mmTotal = 0, mmKnown = 0;
+    chs.forEach(ch => {
+      const ids = []; (function w(t) { ids.push(t.id); (c.kids.get(t.id) || []).forEach(w); })(ch);
+      const s = mmState(ch.id) || {}, unsure = Object.keys(s.unsure || {}).filter(id => ids.includes(id)).length;
+      const f = !s.reps && !s.lastGrade ? 0 : s.lastGrade >= 3 ? 1 : s.lastGrade === 2 ? 0.5 : 0;
+      mmTotal += ids.length; mmKnown += f * (ids.length - unsure);
+    });
+    const grades = [0, 0, 0, 0]; cases.forEach(x => { const s = st('case', x.id); if (s && s.lastGrade) grades[s.lastGrade]++; });
+    return { chs: chs.length, read, mm, cases: cases.length, cs, cards: cards.length, cl, mmPct: pct(mmKnown, mmTotal), caseGrades: grades };
+  }
+  function chain(s) {
+    return `<div class="chain">
+      <span title="Skript gelesen">Skript ${s.read}/${s.chs}</span>
+      <span title="Anteil der Gliederungspunkte, die in den Mindmaps sitzen">Mindmap ${s.mmPct} %</span>
+      <span title="Fälle bearbeitet">Fälle ${s.cs}/${s.cases}</span>
+      <span title="Karten gelernt">Karten ${s.cl}/${s.cards}</span></div>`;
+  }
+
+  views.themen = () => {
+    const c = cache();
+    if (!c.srcs.length) return views.heute();
+    let h = '<h1>Themenbaum</h1><p class="muted">Lernkette je Kapitel: ① Skript lesen ⇒ ② Mindmap ⇒ ③ Fälle ⇒ ④ Karten als Ergänzung.</p>';
+    for (const f of faecher()) {
+      h += `<h2>${esc(f.name)}</h2>`;
+      for (const g of f.gebiete) {
+        const sk = c.srcs.filter(s => s.gebiet === g.id && s.art === 'skript');
+        const decks = c.srcs.filter(s => s.gebiet === g.id && s.art === 'karten');
+        const nCases = c.cases.filter(x => x.gebiet === g.id).length;
+        const sum = gebietSummary(g);
+        const openKey = 'lp.open.' + g.id;
+        h += `<details class="gebiet" data-key="${openKey}" ${localStorage.getItem(openKey) === '0' ? '' : 'open'}><summary><span>${esc(g.name)}</span>${chain(sum)}</summary>`;
+        if (!sk.length) h += '<p class="muted">Noch kein Skript eingelesen.</p>';
+        for (const s of sk) {
+          const root = c.topics.find(t => t.source === s.id && t.parent === null);
+          const chs = c.chapters.filter(t => t.source === s.id);
+          h += `<h4><a href="#/thema/${root ? root.id : ''}">${esc(s.name)}</a></h4><ul class="chapters">`;
+          for (const ch of chs) {
+            const r = isRead(ch.id), m = mmState(ch.id);
+            const mmDueNow = m && m.due <= srs.endOfDay(now());
+            h += `<li><span class="dots"><i class="${r ? 'on' : ''}" title="gelesen"></i><i class="${m && m.reps ? 'on' : ''} ${mmDueNow ? 'due' : ''}" title="Mindmap"></i></span>
+              <a href="#/thema/${ch.id}">${esc(ch.title)}</a>
+              <a class="mini" href="#/mindmap/${ch.id}" title="Mindmap">Mindmap</a></li>`;
+          }
+          h += '</ul>';
+        }
+        if (decks.length || nCases) h += `<p class="side">${decks.length ? `Karten: ${decks.map(d => `<a href="#/deck/${d.id}">${esc(d.name)}</a>`).join(', ')}` : ''}${decks.length && nCases ? ' · ' : ''}${nCases ? `<a href="#/faelle" data-act="setcasegebiet" data-g="${g.id}">${nCases} Fälle</a>` : ''}</p>`;
+        h += '</details>';
+      }
+    }
+    return h;
+  };
+
+  function crumbs(t) {
+    const c = cache(); const chain = []; let x = t;
+    while (x) { chain.unshift(x); x = x.parent ? LP.db.get(x.parent) : null; }
+    const f = LP.fach(t.fach);
+    return `<nav class="crumbs"><a href="#/themen">${esc(f ? f.name : '')}</a> › ${esc(gName(t.gebiet))} › ` +
+      chain.slice(0, -1).map(n => `<a href="#/thema/${n.id}">${esc(n.title)}</a>`).join(' › ') + '</nav>';
+  }
+
+  views.thema = (id) => {
+    const t = LP.db.get(id);
+    if (!t) return '<p>Thema nicht gefunden.</p>';
+    const c = cache();
+    const chId = c.chapterOf.get(id);
+    const ch = chId && LP.db.get(chId);
+    const kids = c.kids.get(id) || [];
+    const ids = [];
+    let body = '';
+    (function w(n, d) {
+      ids.push(n.id);
+      if (d > 0) body += `<h${Math.min(6, d + 1)} id="h-${n.id}">${LP.mdInline(n.title)}</h${Math.min(6, d + 1)}>`;
+      body += md(n.text);
+      (c.kids.get(n.id) || []).forEach(k => w(k, d + 1));
+    })(t, 0);
+    const idSet = new Set(ids);
+    const notes = LP.db.all('note').filter(n => n.topic && idSet.has(n.topic));
+    const r = ch && isRead(ch.id);
+    return `${crumbs(t)}<h1>${LP.mdInline(t.title)}</h1>
+      <div class="actions">
+        ${ch ? `<button class="btn ${r ? '' : 'primary'}" data-act="read" data-id="${ch.id}">${r ? '✓ Gelesen' : 'Als gelesen markieren'}</button>
+        <a class="btn" href="#/mindmap/${ch.id}">Mindmap${ch.id !== id ? ' zum Kapitel' : ''}</a>` : ''}
+        <button class="btn" data-act="notiz-hier" data-id="${id}">Notiz hinzufügen</button>
+      </div>
+      ${ch && ch.id !== id ? `<p class="muted">Teil des Kapitels <a href="#/thema/${ch.id}">${esc(ch.title)}</a>.</p>` : ''}
+      <div id="notizform"></div>
+      ${notes.length ? `<aside class="notes"><h3>Deine Notizen</h3>${notes.map(n => `<div class="note">${md(n.text)}<small>${fmtDate(n.createdAt)}</small></div>`).join('')}</aside>` : ''}
+      ${kids.length > 1 ? `<details class="toc"><summary>Inhalt (${kids.length})</summary><ul>${kids.map(k => `<li><a href="#" data-act="jump" data-id="${k.id}">${esc(k.title)}</a></li>`).join('')}</ul></details>` : ''}
+      <article class="skript">${body || '<p class="muted">Kein Text unter dieser Überschrift.</p>'}</article>`;
+  };
+
+  // Mindmap
+  views.mindmap = (id) => {
+    const t = LP.db.get(id);
+    if (!t) return '<p>Kapitel nicht gefunden.</p>';
+    if (!S.mm || S.mm.id !== id) S.mm = { id, open: new Set(), selected: null };
+    const s = mmState(id) || {};
+    const preview = [1, 2, 3, 4].map(g => srs.label(srs.next(s, g, 'mm').interval));
+    return `${crumbs(t)}<h1>Mindmap: ${esc(t.title)}</h1>
+      <p class="muted">Überleg zuerst selbst, welche Punkte unter einer Überschrift kommen. Dann tippen und aufdecken. Wackelige Punkte mit ⚑ markieren.</p>
+      <div class="actions"><button class="btn" data-act="mm-all">Alles aufdecken</button><button class="btn" data-act="mm-none">Alles verdecken</button>
+      <a class="btn" href="#/thema/${id}">Skript</a></div>
+      <div id="mmwrap" class="mmwrap"></div>
+      <div id="mmdetail"></div>
+      <div class="rate"><p>Wie gut konntest du die Gliederung selbst rekonstruieren?</p>
+        <button class="g1" data-act="mm-rate" data-g="1">Kaum<small>${preview[0]}</small></button>
+        <button class="g2" data-act="mm-rate" data-g="2">Lückenhaft<small>${preview[1]}</small></button>
+        <button class="g3" data-act="mm-rate" data-g="3">Gut<small>${preview[2]}</small></button>
+        <button class="g4" data-act="mm-rate" data-g="4">Sicher<small>${preview[3]}</small></button></div>`;
+  };
+  function drawMM() {
+    const w = $('#mmwrap'); if (!w || !S.mm) return;
+    const s = mmState(S.mm.id) || {};
+    LP.mindmap.render(w, S.mm.id, { open: S.mm.open.size ? S.mm.open : new Set(), unsure: s.unsure || {}, selected: S.mm.selected });
+    const d = $('#mmdetail');
+    const n = S.mm.selected && LP.db.get(S.mm.selected);
+    if (!n) { d.innerHTML = ''; return; }
+    const un = (s.unsure || {})[n.id];
+    const txt = n.text || '';
+    d.innerHTML = `<div class="sheet"><button class="close" data-act="mm-close" aria-label="Schließen">×</button><h3>${LP.mdInline(n.title)}</h3>
+      <div class="actions"><button class="btn ${un ? 'warnbtn' : ''}" data-act="mm-unsure" data-id="${n.id}">${un ? '⚑ Unsicher (aufheben)' : '⚑ Als unsicher markieren'}</button>
+      <a class="btn" href="#/thema/${n.id}">Im Skript lesen</a></div>
+      ${txt ? `<div class="excerpt">${md(txt.length > 900 ? txt.slice(0, 900) + ' …' : txt)}</div>` : ''}</div>`;
+  }
+
+  // Fälle
+  views.faelle = () => {
+    const g = S.caseGebiet || 'alle', only = !!S.onlyRead;
+    const list = caseList(g, only);
+    const opts = faecher().map(f => `<optgroup label="${esc(f.name)}">${f.gebiete.map(x => `<option value="${x.id}" ${g === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('');
+    const t = srs.endOfDay(now());
+    const rows = list.map(c => {
+      const s = st('case', c.id);
+      const stat = !s ? '<span class="tag">neu</span>' : s.due <= t ? '<span class="tag due">fällig</span>' : `<span class="tag ok">${['', 'nicht gelöst', 'teilweise', 'gelöst'][s.lastGrade] || ''}</span>`;
+      return `<tr><td><a href="#/fall/${c.id}">${esc(c.title)}</a></td><td class="muted">${esc(gName(c.gebiet))}</td><td>${stat}</td></tr>`;
+    }).join('');
+    return `<h1>Falltraining</h1>
+      <p class="muted">Ziel wie in der Klausur: Den fremden Sachverhalt erst selbst dem richtigen Gebiet zuordnen, dann eine Skizze machen, dann die Lösung vergleichen.</p>
+      <div class="filters"><select data-change="casegebiet"><option value="alle">Alle Gebiete</option>${opts}</select>
+      <label><input type="checkbox" data-change="onlyread" ${only ? 'checked' : ''}> nur Gebiete, die ich schon gelesen habe</label>
+      <button class="btn primary" data-act="randomcase">Zufälligen Fall ziehen</button></div>
+      ${list.length ? `<div class="tbl"><table class="cases"><thead><tr><th>Fall</th><th>Gebiet</th><th>Stand</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">Keine Fälle für diese Auswahl. Fallsammlungen liest du unter „Daten“ ein.</p>'}`;
+  };
+
+  views.fall = (id) => {
+    const c = LP.db.get(id);
+    if (!c) return '<p>Fall nicht gefunden.</p>';
+    if (!S.fall || S.fall.id !== id) S.fall = { id, phase: 'sv', guess: null };
+    const f = LP.fach(c.fach);
+    let h = `<nav class="crumbs"><a href="#/faelle">Falltraining</a></nav><h1>${esc(c.title)}</h1><article class="skript">${md(c.sv)}</article>`;
+    if (S.fall.phase === 'sv') {
+      h += `<div class="box"><p><b>Welchem Gebiet ordnest du den Fall zu?</b></p><div class="choices">
+        ${f.gebiete.map(g => `<button class="btn" data-act="case-guess" data-g="${g.id}">${esc(g.name)}</button>`).join('')}
+        <button class="btn ghost" data-act="case-guess" data-g="">Weiß nicht</button></div></div>`;
+      return h;
+    }
+    const alle = c.gebieteAlle || [c.gebiet];
+    const right = alle.includes(S.fall.guess);
+    h += `<div class="box ${S.fall.guess ? (right ? 'good' : 'bad') : ''}">${S.fall.guess ? (right ? '✓ Richtig zugeordnet: ' : '✗ Laut deiner Sammlung gehört der Fall zu: ') : 'Der Fall gehört zu: '}<b>${alle.map(g => esc(gName(g))).join(' + ')}</b></div>`;
+    if (S.fall.phase === 'zugeordnet') {
+      h += `<p>Jetzt eine kurze Lösungsskizze machen (Aufbau, Problem, Ergebnis). Dann vergleichen.</p><button class="btn primary" data-act="case-solution">Lösung anzeigen</button>`;
+      return h;
+    }
+    const src = LP.db.get(c.source);
+    const m = c.meta || {};
+    h += `<h2>Lösung</h2>
+      <p class="muted">Aus: ${esc(src ? src.file : '')}${m.quelle ? ' · Quelle: ' + LP.mdInline(m.quelle) : ''}${m.verortung ? '<br>Verortung: ' + LP.mdInline(m.verortung) : ''}</p>
+      <article class="skript">${c.loesung ? md(c.loesung) : '<p class="muted">In deinen Unterlagen gibt es zu diesem Fall keine Lösung.</p>'}</article>
+      <div class="rate three"><p>Wie lief es?</p>
+        <button class="g1" data-act="case-rate" data-g="1">Nicht gelöst</button>
+        <button class="g2" data-act="case-rate" data-g="2">Teilweise</button>
+        <button class="g3" data-act="case-rate" data-g="3">Gelöst</button></div>`;
+    return h;
+  };
+
+  // Karten
+  views.karten = () => {
+    const c = cache();
+    const decks = c.srcs.filter(s => s.art === 'karten' && inFach(s));
+    const e = srs.endOfDay(now());
+    const due = dueCards().length, nw = newCards().length;
+    let h = `<h1>Karteikarten</h1><p class="muted">Karten sind die gezielte Ergänzung: Was in Mindmap oder Fall gewackelt hat, sitzt mit den Karten fest.</p>
+      <div class="box"><b>${due}</b> fällig · <b>${nw}</b> neue heute (Grenze ${settings().newPerDay} pro Tag) ${due + nw ? '<a class="btn primary" href="#/lernen/alle">Lernen</a>' : ''}</div>`;
+    if (!decks.length) return h + '<p class="muted">Noch keine Karten eingelesen.</p>';
+    h += '<div class="tbl"><table><thead><tr><th>Deck</th><th>Gebiet</th><th>Karten</th><th>neu</th><th>fällig</th><th></th></tr></thead><tbody>';
+    for (const d of decks) {
+      const cs = c.cards.filter(x => x.source === d.id);
+      const n = cs.filter(cardNew).length, du = cs.filter(x => cardDue(x, e)).length;
+      h += `<tr><td><a href="#/deck/${d.id}">${esc(d.name)}</a></td><td class="muted">${esc(gName(d.gebiet))}</td><td>${cs.length}</td><td>${n}</td><td>${du}</td>
+        <td><a class="btn small" href="#/lernen/${d.id}">Lernen</a></td></tr>`;
+    }
+    return h + '</tbody></table></div>';
+  };
+
+  views.deck = (id) => {
+    const d = LP.db.get(id);
+    if (!d) return '<p>Deck nicht gefunden.</p>';
+    const cs = cache().cards.filter(x => x.source === id);
+    let last = '', h = `<nav class="crumbs"><a href="#/karten">Karten</a></nav><h1>${esc(d.name)}</h1><p class="muted">${cs.length} Karten · ${esc(gName(d.gebiet))}</p>`;
+    for (const c of cs) {
+      const p = c.path.join(' › ');
+      if (p !== last) { h += `<h3 class="path">${esc(p)}</h3>`; last = p; }
+      const s = st('card', c.id);
+      h += `<details class="card"><summary>${LP.mdInline(c.front)} ${s && s.suspended ? '<span class="tag">ausgesetzt</span>' : s && s.last ? `<span class="tag ok">Kasten ${srs.box(s)}</span>` : ''}</summary>
+        <div class="back">${md(c.back) || '<p class="muted">(leere Rückseite)</p>'}</div>
+        <button class="btn small ghost" data-act="suspend" data-id="${c.id}">${s && s.suspended ? 'Wieder aufnehmen' : 'Aussetzen'}</button></details>`;
+    }
+    return h;
+  };
+
+  views.lernen = (scope) => {
+    if (!S.learn || S.learn.scope !== scope || S.learn.stale) {
+      const q = dueCards(scope).map(c => c.id).concat(newCards(scope).map(c => c.id));
+      S.learn = { scope, queue: q, idx: 0, shown: false, done: 0, again: 0 };
+    }
+    const L = S.learn;
+    if (L.idx >= L.queue.length) {
+      S.learn.stale = true;
+      return `<h1>Geschafft</h1><p>${L.done} Karten wiederholt${L.again ? `, ${L.again}× „Nochmal“` : ''}.</p><a class="btn" href="#/heute">Zu „Heute“</a> <a class="btn" href="#/karten">Karten</a>`;
+    }
+    const c = LP.db.get(L.queue[L.idx]);
+    if (!c) { L.idx++; return views.lernen(scope); }
+    const s = st('card', c.id) || {};
+    const left = L.queue.length - L.idx;
+    let h = `<div class="learn"><p class="muted">noch ${left} · ${esc(c.path.join(' › '))}</p>
+      <div class="front">${LP.mdInline(c.front)}</div>`;
+    if (!L.shown) h += `<button class="btn primary big" data-act="show">Antwort zeigen</button><p class="muted small">Taste: Leertaste</p>`;
+    else {
+      const pv = [1, 2, 3, 4].map(g => srs.label(srs.next(s, g, 'card').interval));
+      h += `<div class="back">${md(c.back) || '<p class="muted">(leere Rückseite – Karte in der Datei prüfen)</p>'}</div>
+        <div class="rate"><button class="g1" data-act="grade" data-g="1">Nochmal<small>${pv[0]}</small></button>
+        <button class="g2" data-act="grade" data-g="2">Schwer<small>${pv[1]}</small></button>
+        <button class="g3" data-act="grade" data-g="3">Gut<small>${pv[2]}</small></button>
+        <button class="g4" data-act="grade" data-g="4">Leicht<small>${pv[3]}</small></button></div><p class="muted small">Tasten 1–4</p>`;
+    }
+    return h + '</div>';
+  };
+
+  // Inbox
+  function topicOptions(fach, selected) {
+    const c = cache();
+    let h = '<option value="">Thema wählen …</option>';
+    for (const s of c.srcs.filter(x => x.art === 'skript' && (!fach || x.fach === fach))) {
+      h += `<optgroup label="${esc(s.name)}">`;
+      for (const t of c.topics.filter(t => t.source === s.id && (t.chapter || (t.parent && (LP.db.get(t.parent) || {}).chapter)))) {
+        h += `<option value="${t.id}" ${selected === t.id ? 'selected' : ''}>${t.chapter ? '' : '— '}${esc(t.title.slice(0, 80))}</option>`;
+      }
+      h += '</optgroup>';
+    }
+    return h;
+  }
+  function gebietOptions(sel, fach) {
+    return LP.FAECHER.filter(f => !fach || f.id === fach).map(f => `<optgroup label="${esc(f.name)}">${f.gebiete.map(g => `<option value="${g.id}" ${sel === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</optgroup>`).join('');
+  }
+  views.inbox = () => {
+    const tab = S.inboxTab || 'offen';
+    const notes = LP.db.all('note').filter(n => n.status === tab && inFach(n)).sort((a, b) => b.createdAt - a.createdAt);
+    const counts = ['offen', 'zugeordnet', 'erledigt'].map(k => LP.db.all('note').filter(n => n.status === k && inFach(n)).length);
+    let h = `<h1>Inbox</h1><p class="muted">Für deine abgetippten Mitschriften. Erst sammeln, später in Ruhe einem Thema zuordnen oder zur Karte machen. Mehrere Notizen auf einmal: mit einer Zeile <code>---</code> trennen.</p>
+      <div class="box"><textarea id="notetext" rows="6" placeholder="Mitschrift abtippen …"></textarea>
+      <div class="filters"><select id="notegebiet"><option value="">Gebiet (optional)</option>${gebietOptions(S.lastGebiet, LP.ui.fach === 'alle' ? null : LP.ui.fach)}</select>
+      <button class="btn primary" data-act="note-add">Speichern</button><span class="muted small">Strg + Enter</span></div></div>
+      <div class="tabs">${['offen', 'zugeordnet', 'erledigt'].map((k, i) => `<button class="${tab === k ? 'on' : ''}" data-act="inboxtab" data-tab="${k}">${k[0].toUpperCase() + k.slice(1)} (${counts[i]})</button>`).join('')}</div>`;
+    if (!notes.length) return h + '<p class="muted">Keine Notizen.</p>';
+    for (const n of notes) {
+      const t = n.topic && LP.db.get(n.topic);
+      h += `<div class="note" data-id="${n.id}">${md(n.text)}
+        <small>${fmtDate(n.createdAt)}${n.gebiet ? ' · ' + esc(gName(n.gebiet)) : ''}${t ? ` · bei <a href="#/thema/${t.id}">${esc(t.title)}</a>` : ''}</small>
+        <div class="actions">
+          <select data-change="note-topic" data-id="${n.id}">${topicOptions(n.fach, n.topic)}</select>
+          <button class="btn small" data-act="note-card" data-id="${n.id}">Als Karte</button>
+          ${n.status !== 'erledigt' ? `<button class="btn small" data-act="note-status" data-s="erledigt" data-id="${n.id}">Erledigt</button>` : `<button class="btn small" data-act="note-status" data-s="offen" data-id="${n.id}">Wieder öffnen</button>`}
+          <button class="btn small ghost" data-act="note-del" data-id="${n.id}">Löschen</button>
+        </div><div class="cardform" id="cf-${n.id}"></div></div>`;
+    }
+    return h;
+  };
+
+  // Statistik
+  views.statistik = () => {
+    const c = cache();
+    const logs = LP.db.all('log').filter(inFach);
+    const day0 = srs.startOfDay(now());
+    let h = '<h1>Statistik</h1>';
+    // Aktivität 30 Tage
+    const days = [];
+    for (let i = 29; i >= 0; i--) days.push({ t: day0 - i * srs.DAY, card: 0, mm: 0, case: 0 });
+    logs.forEach(l => { const i = Math.floor((srs.startOfDay(l.t) - days[0].t) / srs.DAY); if (i >= 0 && i < 30 && days[i][l.type] !== undefined) days[i][l.type]++; });
+    let streak = 0; for (let i = 29; i >= 0; i--) { const d = days[i]; if (d.card + d.mm + d.case) streak++; else if (i < 29) break; }
+    const max = Math.max(1, ...days.map(d => d.card + d.mm + d.case));
+    const cardLogs = logs.filter(l => l.type === 'card' && l.t >= day0 - 29 * srs.DAY);
+    const hit = cardLogs.length ? pct(cardLogs.filter(l => l.grade >= 2).length, cardLogs.length) : null;
+    h += `<div class="grid"><article class="tile"><h3>Serie</h3><p class="big">${streak} Tag${streak === 1 ? '' : 'e'}</p></article>
+      <article class="tile"><h3>Trefferquote Karten (30 Tage)</h3><p class="big">${hit === null ? '–' : hit + ' %'}</p></article>
+      <article class="tile"><h3>Wiederholungen heute</h3><p class="big">${days[29].card + days[29].mm + days[29].case}</p></article></div>`;
+    h += `<h2>Aktivität der letzten 30 Tage</h2><div class="chart">${days.map(d => {
+      const tot = d.card + d.mm + d.case;
+      return `<div class="col" title="${fmtDate(d.t)}: ${d.card} Karten, ${d.mm} Mindmaps, ${d.case} Fälle"><span class="s-case" style="height:${100 * d.case / max}%"></span><span class="s-mm" style="height:${100 * d.mm / max}%"></span><span class="s-card" style="height:${100 * d.card / max}%"></span>${tot ? '' : ''}</div>`;
+    }).join('')}</div><p class="legend"><i class="s-card"></i>Karten <i class="s-mm"></i>Mindmaps <i class="s-case"></i>Fälle</p>`;
+    // Vorschau fällige Karten
+    const fc = []; for (let i = 0; i < 14; i++) fc.push(0);
+    c.cards.filter(inFach).forEach(x => { const s = st('card', x.id); if (s && s.last && !s.suspended) { const i = Math.max(0, Math.floor((srs.startOfDay(s.due) - day0) / srs.DAY)); if (i < 14) fc[i]++; } });
+    const fmax = Math.max(1, ...fc);
+    h += `<h2>Fällige Karten in den nächsten 14 Tagen</h2><div class="chart short">${fc.map((n, i) => `<div class="col" title="${fmtDate(day0 + i * srs.DAY)}: ${n}"><span class="s-card" style="height:${100 * n / fmax}%"></span><b>${n || ''}</b></div>`).join('')}</div>`;
+    // je Rechtsgebiet
+    h += '<h2>Fortschritt je Rechtsgebiet</h2>';
+    for (const f of faecher()) {
+      h += `<h3>${esc(f.name)}</h3><div class="tbl"><table class="stats"><thead><tr><th>Gebiet</th><th>Skript gelesen</th><th>Mindmap</th><th>Fälle</th><th>Karten gelernt</th><th>Kasten 1–5</th></tr></thead><tbody>`;
+      for (const g of f.gebiete) {
+        const s = gebietSummary(g);
+        const cards = c.cards.filter(x => x.gebiet === g.id);
+        const boxes = [0, 0, 0, 0, 0, 0]; cards.forEach(x => boxes[srs.box(st('card', x.id))]++);
+        const cg = s.caseGrades;
+        h += `<tr><td>${esc(g.name)}</td>
+          <td>${bar(s.read, s.chs)}<small>${s.read}/${s.chs}</small></td>
+          <td>${bar(s.mmPct, 100, 'mm')}<small>${s.mmPct} % beherrscht · ${s.mm}/${s.chs} wiederholt</small></td>
+          <td>${bar(s.cs, s.cases, 'case')}<small>${s.cs}/${s.cases} bearbeitet: ${cg[3]} gelöst, ${cg[2]} teilweise, ${cg[1]} nicht</small></td>
+          <td>${bar(s.cl, s.cards, 'card')}<small>${s.cl}/${s.cards}</small></td>
+          <td><div class="boxes">${[1, 2, 3, 4, 5].map(b => `<span title="Kasten ${b}: ${boxes[b]}" style="flex:${boxes[b] || 0.0001}" class="b${b}"></span>`).join('')}</div><small>${boxes.slice(1).join(' · ')}</small></td></tr>`;
+      }
+      h += '</tbody></table></div>';
+    }
+    return h;
+  };
+
+  // Daten
+  views.daten = () => {
+    const c = cache();
+    const sc = LP.sync.cfg();
+    let h = `<h1>Daten</h1>
+      <section class="box"><h2>Unterlagen einlesen</h2>
+      <p>Wähle deinen Schwerpunkt-Ordner (z. B. <code>Ablage\\10_Studium\\Schwerpunkt-IPR</code>) oder einzelne .md-Dateien. Die App liest Skripte, Karteikarten und Fallsammlungen. <b>Deine Originale werden nicht verändert, nichts wird hochgeladen.</b> Eine neuere Fassung derselben Datei ersetzt die alte, dein Lernstand bleibt.</p>
+      <div class="actions"><label class="btn primary">Ordner wählen<input type="file" id="pickdir" webkitdirectory multiple hidden data-change="pick"></label>
+      <label class="btn">Dateien wählen<input type="file" id="pickfiles" accept=".md,text/markdown" multiple hidden data-change="pick"></label></div>
+      <div id="importlist">${importTable()}</div></section>`;
+    h += `<section class="box"><h2>Eingelesene Unterlagen (${c.srcs.length})</h2>`;
+    if (c.srcs.length) {
+      h += '<div class="tbl"><table><thead><tr><th>Datei</th><th>Art</th><th>Gebiet</th><th>Einträge</th><th></th></tr></thead><tbody>';
+      for (const s of c.srcs) h += `<tr><td>${esc(s.name)}${s.warnings ? `<br><small class="warn">${s.warnings} Karte(n) mit leerer Rückseite</small>` : ''}</td><td>${esc(s.art)}</td>
+        <td><select data-change="src-gebiet" data-id="${s.id}">${gebietOptions(s.gebiet, s.fach)}</select></td><td>${s.count || 0}</td>
+        <td><button class="btn small ghost" data-act="src-del" data-id="${s.id}">Entfernen</button></td></tr>`;
+      h += '</tbody></table></div>';
+    } else h += '<p class="muted">Noch nichts.</p>';
+    h += '</section>';
+    h += `<section class="box"><h2>Handy und PC abgleichen</h2>
+      ${LP.sync.connected() ? `<p>Verbunden mit deiner Dropbox. Letzter Abgleich: ${sc.last ? new Date(sc.last).toLocaleString('de-DE') : 'noch nie'}${sc.error ? `<br><span class="warn">Fehler: ${esc(sc.error)}</span>` : ''}</p>
+        <div class="actions"><button class="btn primary" data-act="sync">Jetzt abgleichen</button><button class="btn ghost" data-act="sync-off">Trennen</button></div>`
+      : `<p>Der Abgleich läuft über deine eigene Dropbox. Die App legt dort nur einen eigenen Ordner <code>Apps/…</code> an. Das wird erst eingerichtet, wenn die App online ist – Anleitung in <code>LIESMICH.md</code>.</p>
+        <div class="filters"><input id="appkey" placeholder="Dropbox App-Key" value="${esc(sc.appKey || '')}"><button class="btn" data-act="sync-connect">Mit Dropbox verbinden</button></div>
+        <p class="muted small">Bis dahin: „Sicherung herunterladen“ auf dem einen Gerät, „Sicherung einspielen“ auf dem anderen.</p>`}
+      <div class="actions"><button class="btn" data-act="backup">Sicherung herunterladen</button>
+      <label class="btn">Sicherung einspielen<input type="file" accept=".json" hidden data-change="restore"></label></div></section>`;
+    const s = settings();
+    h += `<section class="box"><h2>Einstellungen</h2><div class="form">
+      <label>Neue Karten pro Tag <input type="number" min="0" max="200" value="${s.newPerDay}" data-change="set-new"></label>
+      <label>Datum der ersten Klausur <input type="date" value="${s.examDate}" data-change="set-exam"></label></div></section>
+      <section class="box danger"><h2>Zurücksetzen</h2><p>Löscht alles, was in <b>diesem Browser</b> gespeichert ist (nicht deine Originaldateien).</p><button class="btn ghost" data-act="reset">Alles in diesem Browser löschen</button></section>`;
+    return h;
+  };
+
+  function importTable() {
+    const L = S.importList;
+    if (!L || !L.length) return '';
+    const artSel = (i, a) => `<select data-change="imp-art" data-i="${i}">${['skript', 'karten', 'faelle'].map(x => `<option value="${x}" ${a === x ? 'selected' : ''}>${{ skript: 'Skript', karten: 'Karten', faelle: 'Fälle' }[x]}</option>`).join('')}</select>`;
+    const fachSel = (i, f) => `<select data-change="imp-fach" data-i="${i}">${LP.FAECHER.map(x => `<option value="${x.id}" ${f === x.id ? 'selected' : ''}>${x.name}</option>`).join('')}</select>`;
+    return `<div class="tbl"><table><thead><tr><th></th><th>Datei</th><th>Art</th><th>Fach</th><th>Gebiet</th></tr></thead><tbody>${L.map((f, i) => `<tr class="${f.include ? '' : 'off'}">
+      <td><input type="checkbox" data-change="imp-inc" data-i="${i}" ${f.include ? 'checked' : ''}></td><td>${esc(f.name)}<br><small class="muted">${esc(f.path || '')}</small></td>
+      <td>${artSel(i, f.art)}</td><td>${fachSel(i, f.fach)}</td><td><select data-change="imp-gebiet" data-i="${i}">${gebietOptions(f.gebiet, f.fach)}</select></td></tr>`).join('')}</tbody></table></div>
+      <div class="actions"><button class="btn primary" data-act="import">${L.filter(f => f.include).length} Datei(en) einlesen</button><button class="btn ghost" data-act="import-cancel">Abbrechen</button></div>`;
+  }
+
+  // ---------- Router
+  function route() {
+    const parts = (location.hash || '#/heute').slice(2).split('/');
+    const name = views[parts[0]] ? parts[0] : 'heute';
+    const arg = parts.slice(1).join('/');
+    document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === name ||
+      (name === 'thema' || name === 'mindmap') && a.dataset.nav === 'themen' || (name === 'fall' && a.dataset.nav === 'faelle') || ((name === 'deck' || name === 'lernen') && a.dataset.nav === 'karten')));
+    document.querySelectorAll('[data-fach]').forEach(b => b.classList.toggle('on', b.dataset.fach === LP.ui.fach));
+    app.innerHTML = views[name](arg);
+    if (name === 'mindmap') drawMM();
+    if (!route.keepScroll) window.scrollTo(0, 0);
+    route.keepScroll = false;
+  }
+  function rerender() { const y = window.scrollY; route.keepScroll = true; route(); window.scrollTo(0, y); }
+
+  // ---------- Aktionen
+  const A = {};
+  A.fach = el => { LP.ui.fach = el.dataset.fach; localStorage.setItem('lp.fach', LP.ui.fach); if (S.learn) S.learn.stale = true; rerender(); };
+  A.read = el => {
+    const id = el.dataset.id;
+    if (isRead(id)) setSt('read', id, { readAt: null });
+    else {
+      setSt('read', id, { readAt: now() });
+      log('read', id, 0);
+      if (!mmState(id)) setSt('mm', id, { due: srs.startOfDay(now()) + srs.DAY, reps: 0, ease: 2.5, interval: 0 });
+      toast('Gelesen. Die Mindmap zu diesem Kapitel ist ab morgen fällig.');
+    }
+    rerender();
+  };
+  A.jump = (el, ev) => { ev.preventDefault(); const t = document.getElementById('h-' + el.dataset.id); if (t) t.scrollIntoView({ behavior: 'smooth' }); };
+  A['notiz-hier'] = el => {
+    $('#notizform').innerHTML = `<div class="box"><textarea id="topicnote" rows="4" placeholder="Notiz zu diesem Thema …"></textarea><div class="actions"><button class="btn primary" data-act="notiz-save" data-id="${el.dataset.id}">Speichern</button></div></div>`;
+    $('#topicnote').focus();
+  };
+  A['notiz-save'] = el => {
+    const text = $('#topicnote').value.trim(); if (!text) return;
+    const t = LP.db.get(el.dataset.id);
+    LP.db.put({ id: 'N:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: 'note', text, fach: t.fach, gebiet: t.gebiet, topic: t.id, status: 'zugeordnet', createdAt: now() });
+    toast('Notiz gespeichert.'); rerender();
+  };
+  A['mm-node'] = el => {
+    const id = el.dataset.id;
+    const kids = cache().kids.get(id) || [];
+    if (kids.length) { if (S.mm.open.has(id) && S.mm.selected === id) S.mm.open.delete(id); else S.mm.open.add(id); }
+    S.mm.selected = id; drawMM();
+  };
+  A['mm-close'] = () => { S.mm.selected = null; drawMM(); };
+  A['mm-all'] =() => { LP.mindmap.allIds(S.mm.id).forEach(i => S.mm.open.add(i)); drawMM(); };
+  A['mm-none'] = () => { S.mm.open.clear(); S.mm.selected = null; drawMM(); };
+  A['mm-unsure'] = el => { const s = mmState(S.mm.id) || {}; const u = Object.assign({}, s.unsure || {}); if (u[el.dataset.id]) delete u[el.dataset.id]; else u[el.dataset.id] = true; setSt('mm', S.mm.id, { unsure: u }); drawMM(); };
+  A['mm-rate'] = el => {
+    const g = +el.dataset.g, s = mmState(S.mm.id) || {};
+    const n = srs.next(s, g, 'mm'); n.lastGrade = g;
+    setSt('mm', S.mm.id, n); log('mm', S.mm.id, g);
+    toast('Nächste Mindmap-Wiederholung ' + srs.label(n.interval) + '.');
+    S.mm = null; location.hash = '#/heute';
+  };
+  A.setcasegebiet = el => { S.caseGebiet = el.dataset.g; };
+  A.randomcase = () => { const c = pickCase(S.caseGebiet, S.onlyRead); if (c) { S.fall = null; location.hash = '#/fall/' + c.id; } else toast('Kein passender Fall.'); };
+  A['case-guess'] = el => { S.fall.guess = el.dataset.g || null; S.fall.phase = 'zugeordnet'; rerender(); };
+  A['case-solution'] = () => { S.fall.phase = 'loesung'; rerender(); };
+  A['case-rate'] = el => {
+    const g = +el.dataset.g, id = S.fall.id, c = LP.db.get(id), s = st('case', id) || {};
+    const n = srs.next(s, g, 'case'); n.lastGrade = g;
+    setSt('case', id, n); log('case', id, g, { zuordnung: (c.gebieteAlle || [c.gebiet]).includes(S.fall.guess) });
+    toast('Gespeichert. Wiedervorlage ' + srs.label(n.interval) + '.');
+    S.fall = null;
+    const nx = pickCase(S.caseGebiet, S.onlyRead);
+    location.hash = nx && nx.id !== id ? '#/fall/' + nx.id : '#/faelle';
+  };
+  A.show = () => { S.learn.shown = true; rerender(); };
+  A.grade = el => {
+    const L = S.learn, id = L.queue[L.idx], g = +el.dataset.g, s = st('card', id);
+    const n = srs.next(s, g, 'card');
+    setSt('card', id, n); log('card', id, g, { neu: !s || !s.last });
+    if (g === 1) { L.queue.push(id); L.again++; }
+    L.idx++; L.done++; L.shown = false; rerender();
+  };
+  A.suspend = el => { const s = st('card', el.dataset.id) || {}; setSt('card', el.dataset.id, { suspended: !s.suspended }); rerender(); };
+  A.inboxtab = el => { S.inboxTab = el.dataset.tab; rerender(); };
+  A['note-add'] = () => {
+    const text = $('#notetext').value.trim(); if (!text) return;
+    const gebiet = $('#notegebiet').value || null; S.lastGebiet = gebiet;
+    const parts = text.split(/\n\s*---+\s*\n/).map(x => x.trim()).filter(Boolean);
+    parts.forEach((p, i) => LP.db.put({ id: 'N:' + Date.now().toString(36) + i + Math.random().toString(36).slice(2, 6), kind: 'note', text: p,
+      fach: gebiet ? LP.gebietFach(gebiet) : (LP.ui.fach === 'alle' ? null : LP.ui.fach), gebiet, topic: null, status: 'offen', createdAt: now() + i }));
+    toast(parts.length > 1 ? parts.length + ' Notizen gespeichert.' : 'Notiz gespeichert.'); S.inboxTab = 'offen'; rerender();
+  };
+  A['note-status'] = el => { const n = LP.db.get(el.dataset.id); n.status = el.dataset.s; LP.db.put(n); rerender(); };
+  A['note-del'] = el => { if (confirm('Notiz löschen?')) { LP.db.remove(el.dataset.id); rerender(); } };
+  A['note-card'] = el => {
+    const n = LP.db.get(el.dataset.id); const lines = n.text.split('\n');
+    $('#cf-' + n.id).innerHTML = `<div class="box"><label>Frage<textarea id="cf-front" rows="2">${esc(lines[0])}</textarea></label>
+      <label>Antwort<textarea id="cf-back" rows="4">${esc(lines.slice(1).join('\n'))}</textarea></label>
+      <select id="cf-gebiet">${gebietOptions(n.gebiet || (LP.db.get(n.topic) || {}).gebiet, n.fach)}</select>
+      <button class="btn primary" data-act="card-save" data-id="${n.id}">Karte anlegen</button></div>`;
+  };
+  A['card-save'] = el => {
+    const n = LP.db.get(el.dataset.id);
+    const front = $('#cf-front').value.trim(), back = $('#cf-back').value.trim(), gebiet = $('#cf-gebiet').value;
+    if (!front) return;
+    const fach = LP.gebietFach(gebiet), sid = 'S:eigene-' + fach;
+    if (!LP.db.get(sid)) LP.db.put({ id: sid, kind: 'source', key: 'eigene-' + fach, name: 'Eigene Karten ' + LP.fach(fach).name, art: 'karten', fach, gebiet, file: '(in der App erstellt)', count: 0 });
+    const src = LP.db.get(sid); src.count = (src.count || 0) + 1; LP.db.put(src);
+    const t = n.topic && LP.db.get(n.topic);
+    LP.db.put({ id: 'C:own' + Date.now().toString(36), kind: 'card', source: sid, fach, gebiet, path: t ? [t.title] : ['Aus der Inbox'], front, back, order: Date.now() });
+    n.status = 'erledigt'; LP.db.put(n); invalidate();
+    toast('Karte angelegt.'); rerender();
+  };
+  A.import = () => {
+    const L = S.importList.filter(f => f.include);
+    const res = { skript: 0, karten: 0, faelle: 0, n: 0 };
+    for (const f of L) { const r = LP.importer.importFile(f); res[f.art] += r.count; res.n++; }
+    invalidate(); LP.db.flush(); S.importList = null;
+    toast(`${res.n} Datei(en) eingelesen: ${res.skript} Themen, ${res.karten} Karten, ${res.faelle} Fälle.`);
+    rerender(); scheduleSync();
+  };
+  A['import-cancel'] = () => { S.importList = null; rerender(); };
+  A['src-del'] = el => { if (confirm('Diese Unterlage aus der App entfernen? Deine Originaldatei bleibt unberührt.')) { LP.importer.removeSource(el.dataset.id); invalidate(); rerender(); } };
+  A.backup = () => {
+    const blob = new Blob([JSON.stringify({ v: 1, saved: now(), records: LP.db.raw() })], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = 'lernplattform-sicherung-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  A.sync = async () => { try { const r = await runSync(); toast(r && !r.skipped ? `Abgeglichen (${r.changed} Änderungen übernommen).` : 'Nicht verbunden.'); } catch (e) { toast(e.message); } rerender(); };
+  A['sync-connect'] = async () => { const k = $('#appkey').value.trim(); if (!k) return toast('Bitte zuerst den App-Key eintragen.'); try { await LP.sync.connect(k); } catch (e) { toast(e.message); } };
+  A['sync-off'] = () => { LP.sync.disconnect(); syncBadge(); rerender(); };
+  A.reset = async () => {
+    if (!confirm('Wirklich alles in diesem Browser löschen? Deine Originaldateien bleiben, aber der Lernstand auf diesem Gerät ist weg (außer er ist in Dropbox oder einer Sicherung).')) return;
+    await LP.db.clearAll(); localStorage.removeItem('lp.sync'); location.hash = '#/heute'; location.reload();
+  };
+
+  const CH = {};
+  CH.casegebiet = el => { S.caseGebiet = el.value; rerender(); };
+  CH.onlyread = el => { S.onlyRead = el.checked; rerender(); };
+  CH['note-topic'] = el => { const n = LP.db.get(el.dataset.id); const t = LP.db.get(el.value); n.topic = el.value || null; if (t) { n.gebiet = t.gebiet; n.fach = t.fach; } n.status = el.value ? 'zugeordnet' : 'offen'; LP.db.put(n); toast(el.value ? 'Zugeordnet.' : 'Zuordnung entfernt.'); rerender(); };
+  CH.pick = async el => {
+    const files = [...el.files].filter(f => /\.md$/i.test(f.name));
+    const list = [];
+    for (const f of files) {
+      const text = await f.text();
+      const path = (f.webkitRelativePath || '').split('/').slice(0, -1).join('/');
+      list.push(Object.assign({ name: f.name, path, text }, LP.importer.guess(f.name, path, text)));
+    }
+    list.sort((a, b) => (b.include - a.include) || a.name.localeCompare(b.name));
+    S.importList = list; $('#importlist').innerHTML = importTable();
+    if (!list.length) toast('Keine .md-Dateien gefunden.');
+  };
+  CH['imp-inc'] = el => { S.importList[+el.dataset.i].include = el.checked; $('#importlist').innerHTML = importTable(); };
+  CH['imp-art'] = el => { S.importList[+el.dataset.i].art = el.value; };
+  CH['imp-fach'] = el => { const f = S.importList[+el.dataset.i]; f.fach = el.value; f.gebiet = LP.fach(el.value).gebiete[0].id; $('#importlist').innerHTML = importTable(); };
+  CH['imp-gebiet'] = el => { S.importList[+el.dataset.i].gebiet = el.value; };
+  CH['src-gebiet'] = el => {
+    const s = LP.db.get(el.dataset.id); s.gebiet = el.value; LP.db.put(s);
+    for (const k of ['topic', 'card', 'case']) LP.db.all(k).forEach(r => { if (r.source === s.id && !(k === 'case' && r.gebietSicher)) { r.gebiet = el.value; LP.db.put(r, { silent: true }); } });
+    invalidate(); toast('Gebiet geändert.');
+  };
+  CH.restore = async el => {
+    try {
+      const data = JSON.parse(await el.files[0].text()); let n = 0;
+      for (const r of data.records || []) { const l = LP.db.rawGet(r.id); if (!l || (r.updatedAt || 0) > (l.updatedAt || 0)) { LP.db.put(r, { keepTime: true, silent: true }); n++; } }
+      invalidate(); await LP.db.flush(); toast(n + ' Einträge übernommen.'); rerender();
+    } catch (e) { toast('Datei konnte nicht gelesen werden.'); }
+  };
+  CH['set-new'] = el => saveSettings({ newPerDay: Math.max(0, +el.value || 0) });
+  CH['set-exam'] = el => saveSettings({ examDate: el.value });
+
+  document.addEventListener('click', ev => {
+    const el = ev.target.closest('[data-act]');
+    if (el && A[el.dataset.act]) A[el.dataset.act](el, ev);
+  });
+  document.addEventListener('change', ev => {
+    const el = ev.target.closest('[data-change]');
+    if (el && CH[el.dataset.change]) CH[el.dataset.change](el, ev);
+  });
+  document.addEventListener('toggle', ev => { const d = ev.target; if (d.dataset && d.dataset.key) localStorage.setItem(d.dataset.key, d.open ? '1' : '0'); }, true);
+  document.addEventListener('keydown', ev => {
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+      if (ev.key === 'Enter' && ev.ctrlKey && document.activeElement.id === 'notetext') A['note-add']();
+      return;
+    }
+    if (!location.hash.startsWith('#/lernen') || !S.learn) return;
+    if (!S.learn.shown && (ev.key === ' ' || ev.key === 'Enter')) { ev.preventDefault(); A.show(); }
+    else if (S.learn.shown && /^[1-4]$/.test(ev.key)) A.grade({ dataset: { g: ev.key } });
+  });
+  window.addEventListener('hashchange', route);
+
+  // ---------- Abgleich
+  function syncBadge(state) {
+    const el = $('#syncstatus');
+    if (!LP.sync.connected()) { el.textContent = ''; return; }
+    const c = LP.sync.cfg();
+    el.textContent = state === 'run' ? '⟳' : c.error ? '!' : '✓';
+    el.title = state === 'run' ? 'Gleiche ab …' : c.error ? 'Abgleich fehlgeschlagen: ' + c.error : 'Abgeglichen ' + (c.last ? new Date(c.last).toLocaleString('de-DE') : '');
+  }
+  async function runSync() {
+    syncBadge('run');
+    try { const r = await LP.sync.run(); if (r && r.changed) { invalidate(); } return r; }
+    finally { syncBadge(); }
+  }
+  let syncTimer = null;
+  function scheduleSync() { if (!LP.sync.connected()) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => runSync().then(r => { if (r && r.changed) rerender(); }).catch(() => {}), 20000); }
+  LP.db.onChange(scheduleSync);
+  document.addEventListener('visibilitychange', () => { if (document.hidden && LP.sync.connected()) runSync().catch(() => {}); });
+
+  // ---------- Start
+  (async function start() {
+    try { await LP.db.load(); }
+    catch (e) { app.innerHTML = '<p class="pad">Der Browser erlaubt keinen Speicher (privates Fenster?). Bitte normal öffnen.</p>'; return; }
+    try { if (await LP.sync.handleRedirect()) toast('Mit Dropbox verbunden.'); } catch (e) { toast(e.message); }
+    route(); syncBadge();
+    if (LP.sync.connected()) runSync().then(r => { if (r && r.changed) rerender(); }).catch(() => {});
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  })();
+
+  LP.app = { route, cache, invalidate, S };
+})(window.LP);
