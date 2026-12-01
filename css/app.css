@@ -175,6 +175,21 @@ h3.path { font-size: .85rem; color: var(--muted); margin-top: 1.2rem; }
 .boxes .b1 { background: #b03a2e; } .boxes .b2 { background: #c08a2b; } .boxes .b3 { background: #9aa63a; } .boxes .b4 { background: #2e7d4f; } .boxes .b5 { background: #1f6f8b; }
 table.stats td small { display: block; color: var(--muted); font-size: .72rem; }
 
+/* Markierungen */
+mark.hl { color: inherit; border-radius: 3px; padding: 0 1px; cursor: pointer; }
+.hl-wichtig { background: #fde68a; } .hl-frage { background: #fbcfe8; } .hl-mindmap { background: #bfdbfe; }
+@media (prefers-color-scheme: dark) { .hl-wichtig { background: #6b5a1a; } .hl-frage { background: #6b2a4c; } .hl-mindmap { background: #1e3a64; } }
+#seltools { position: fixed; z-index: 40; display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+#seltools[hidden] { display: none; }
+#seltools button { border: 0; border-radius: 7px; padding: .45rem .65rem; font: inherit; font-size: .88rem; cursor: pointer; color: var(--text); }
+@media (max-width: 699px) { #seltools { left: 8px !important; right: 8px; bottom: calc(var(--nav-h) + 10px + env(safe-area-inset-bottom)); top: auto !important; justify-content: space-between; } #seltools button { flex: 1; } }
+.hint { margin: .2rem 0 .6rem; }
+.tabs.top { margin-top: .4rem; } .tabs a { text-decoration: none; padding: .4rem .8rem; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs a.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.note.mk .mk-text { border-radius: 6px; padding: .35rem .55rem; margin: .2rem 0 .3rem; }
+.note.mk.done { opacity: .55; }
+.mm-node.mark rect { fill: #dbeafe; stroke: #60a5fa; } .mo-node.mark { background: #dbeafe; border-color: #60a5fa; }
+@media (prefers-color-scheme: dark) { .mm-node.mark rect { fill: #1e3a64; } .mo-node.mark { background: #1e3a64; } }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); background: #222; color: #fff; padding: .6rem 1rem; border-radius: 10px; z-index: 50; max-width: 90vw; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
 @media (min-width: 900px) { .toast { bottom: 24px; } }
 @media (max-width: 520px) {
