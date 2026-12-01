@@ -1,6 +1,6 @@
 /* Offline-Unterstützung: die App-Dateien werden zwischengespeichert, damit sie auch ohne Netz (z. B. in der Bibliothek) starten. */
-const VERSION = 'lp-v2';
-const FILES = ['./', 'index.html', 'css/app.css', 'js/db.js', 'js/md.js', 'js/srs.js', 'js/parse.js', 'js/sync.js', 'js/mindmap.js', 'js/app.js',
+const VERSION = 'lp-v3';
+const FILES = ['./', 'index.html', 'css/app.css', 'js/db.js', 'js/md.js', 'js/srs.js', 'js/parse.js', 'js/sync.js', 'js/mindmap.js', 'js/marks.js', 'js/app.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
