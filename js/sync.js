@@ -11,7 +11,9 @@ window.LP = window.LP || {};
   };
   const bucketOf = kind => Object.keys(BUCKETS).find(b => BUCKETS[b].includes(kind));
 
-  function cfg() { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } }
+  // Öffentliche Kennung der Dropbox-App „Lernplattform-Schwerpunkt“ (kein Geheimnis; Anmeldung läuft über PKCE)
+  const APP_KEY = '94mg0huba8qcxf9';
+  function cfg() { let c; try { c = JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { c = {}; } if (!c.appKey) c.appKey = APP_KEY; return c; }
   function save(c) { localStorage.setItem(LS, JSON.stringify(c)); }
   function redirectUri() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
   function connected() { return !!cfg().refresh; }

@@ -466,9 +466,9 @@
     h += `<section class="box"><h2>Handy und PC abgleichen</h2>
       ${LP.sync.connected() ? `<p>Verbunden mit deiner Dropbox. Letzter Abgleich: ${sc.last ? new Date(sc.last).toLocaleString('de-DE') : 'noch nie'}${sc.error ? `<br><span class="warn">Fehler: ${esc(sc.error)}</span>` : ''}</p>
         <div class="actions"><button class="btn primary" data-act="sync">Jetzt abgleichen</button><button class="btn ghost" data-act="sync-off">Trennen</button></div>`
-      : `<p>Der Abgleich läuft über deine eigene Dropbox. Die App legt dort nur einen eigenen Ordner <code>Apps/…</code> an. Das wird erst eingerichtet, wenn die App online ist – Anleitung in <code>LIESMICH.md</code>.</p>
-        <div class="filters"><input id="appkey" placeholder="Dropbox App-Key" value="${esc(sc.appKey || '')}"><button class="btn" data-act="sync-connect">Mit Dropbox verbinden</button></div>
-        <p class="muted small">Bis dahin: „Sicherung herunterladen“ auf dem einen Gerät, „Sicherung einspielen“ auf dem anderen.</p>`}
+      : `<p>Der Abgleich läuft über deine eigene Dropbox. Die App bekommt dort nur einen eigenen Ordner <code>Apps/Lernplattform-Schwerpunkt</code> und sieht den Rest deiner Dropbox nicht. Einmal pro Gerät verbinden (PC und Handy).</p>
+        <div class="actions"><button class="btn primary" data-act="sync-connect">Mit Dropbox verbinden</button></div>
+        ${location.protocol === 'file:' ? '<p class="muted small">Geht nur über die Internetadresse der App, nicht über die lokal geöffnete Datei.</p>' : ''}`}
       <div class="actions"><button class="btn" data-act="backup">Sicherung herunterladen</button>
       <label class="btn">Sicherung einspielen<input type="file" accept=".json" hidden data-change="restore"></label></div></section>`;
     const s = settings();
@@ -616,7 +616,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   A.sync = async () => { try { const r = await runSync(); toast(r && !r.skipped ? `Abgeglichen (${r.changed} Änderungen übernommen).` : 'Nicht verbunden.'); } catch (e) { toast(e.message); } rerender(); };
-  A['sync-connect'] = async () => { const k = $('#appkey').value.trim(); if (!k) return toast('Bitte zuerst den App-Key eintragen.'); try { await LP.sync.connect(k); } catch (e) { toast(e.message); } };
+  A['sync-connect'] = async () => { try { await LP.sync.connect(LP.sync.cfg().appKey); } catch (e) { toast(e.message); } };
   A['sync-off'] = () => { LP.sync.disconnect(); syncBadge(); rerender(); };
   A.reset = async () => {
     if (!confirm('Wirklich alles in diesem Browser löschen? Deine Originaldateien bleiben, aber der Lernstand auf diesem Gerät ist weg (außer er ist in Dropbox oder einer Sicherung).')) return;
