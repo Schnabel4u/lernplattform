@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lernplattform Schwerpunkt</title>
+<meta name="theme-color" content="#1f5f5b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/heute">Lernplattform</a>
+  <div class="fachwahl" role="group" aria-label="Fach">
+    <button data-act="fach" data-fach="alle">Beide</button>
+    <button data-act="fach" data-fach="ipr">IPR</button>
+    <button data-act="fach" data-fach="ar">Arbeitsrecht</button>
+  </div>
+  <span id="syncstatus" class="syncstatus" title="Synchronisierung"></span>
+</header>
+<nav class="nav" id="nav">
+  <a href="#/heute" data-nav="heute"><span class="ico">☀</span>Heute</a>
+  <a href="#/themen" data-nav="themen"><span class="ico">❖</span>Themen</a>
+  <a href="#/faelle" data-nav="faelle"><span class="ico">⚖</span>Fälle</a>
+  <a href="#/karten" data-nav="karten"><span class="ico">▤</span>Karten</a>
+  <a href="#/inbox" data-nav="inbox"><span class="ico">✎</span>Inbox</a>
+  <a href="#/statistik" data-nav="statistik"><span class="ico">▦</span>Statistik</a>
+  <a href="#/daten" data-nav="daten"><span class="ico">⚙</span>Daten</a>
+</nav>
+<main id="app"><p class="muted pad">Lädt …</p></main>
+<div id="toast" class="toast" hidden></div>
+<script src="js/db.js"></script>
+<script src="js/md.js"></script>
+<script src="js/srs.js"></script>
+<script src="js/parse.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/mindmap.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
