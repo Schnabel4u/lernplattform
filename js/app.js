@@ -190,8 +190,9 @@
     let body = '';
     (function w(n, d) {
       ids.push(n.id);
+      body += `<section data-tid="${n.id}">`;
       if (d > 0) body += `<h${Math.min(6, d + 1)} id="h-${n.id}">${LP.mdInline(n.title)}</h${Math.min(6, d + 1)}>`;
-      body += md(n.text);
+      body += md(n.text) + '</section>';
       (c.kids.get(n.id) || []).forEach(k => w(k, d + 1));
     })(t, 0);
     const idSet = new Set(ids);
@@ -206,6 +207,7 @@
       ${ch && ch.id !== id ? `<p class="muted">Teil des Kapitels <a href="#/thema/${ch.id}">${esc(ch.title)}</a>.</p>` : ''}
       <div id="notizform"></div>
       ${notes.length ? `<aside class="notes"><h3>Deine Notizen</h3>${notes.map(n => `<div class="note">${md(n.text)}<small>${fmtDate(n.createdAt)}</small></div>`).join('')}</aside>` : ''}
+      <p class="muted small hint">Tipp: Text mit der Maus oder dem Finger markieren, dann „Wichtig“, „Nachfrage“ oder „Für Mindmap“ wählen. Antippen einer Markierung entfernt sie.</p>
       ${kids.length > 1 ? `<details class="toc"><summary>Inhalt (${kids.length})</summary><ul>${kids.map(k => `<li><a href="#" data-act="jump" data-id="${k.id}">${esc(k.title)}</a></li>`).join('')}</ul></details>` : ''}
       <article class="skript">${body || '<p class="muted">Kein Text unter dieser Überschrift.</p>'}</article>`;
   };
@@ -237,10 +239,11 @@
     const n = S.mm.selected && LP.db.get(S.mm.selected);
     if (!n) { d.innerHTML = ''; return; }
     const un = (s.unsure || {})[n.id];
-    const txt = n.text || '';
-    d.innerHTML = `<div class="sheet"><button class="close" data-act="mm-close" aria-label="Schließen">×</button><h3>${LP.mdInline(n.title)}</h3>
+    const isMark = n.kind === 'mark';
+    const txt = isMark ? (n.note || '') : (n.text || '');
+    d.innerHTML = `<div class="sheet"><button class="close" data-act="mm-close" aria-label="Schließen">×</button><h3>${isMark ? '◆ ' + esc(n.text) : LP.mdInline(n.title)}</h3>
       <div class="actions"><button class="btn ${un ? 'warnbtn' : ''}" data-act="mm-unsure" data-id="${n.id}">${un ? '⚑ Unsicher (aufheben)' : '⚑ Als unsicher markieren'}</button>
-      <a class="btn" href="#/thema/${n.id}">Im Skript lesen</a></div>
+      <a class="btn" href="#/thema/${isMark ? n.topic : n.id}">Im Skript lesen</a></div>
       ${txt ? `<div class="excerpt">${md(txt.length > 900 ? txt.slice(0, 900) + ' …' : txt)}</div>` : ''}</div>`;
   }
 
@@ -377,7 +380,7 @@
     const tab = S.inboxTab || 'offen';
     const notes = LP.db.all('note').filter(n => n.status === tab && inFach(n)).sort((a, b) => b.createdAt - a.createdAt);
     const counts = ['offen', 'zugeordnet', 'erledigt'].map(k => LP.db.all('note').filter(n => n.status === k && inFach(n)).length);
-    let h = `<h1>Inbox</h1><p class="muted">Für deine abgetippten Mitschriften. Erst sammeln, später in Ruhe einem Thema zuordnen oder zur Karte machen. Mehrere Notizen auf einmal: mit einer Zeile <code>---</code> trennen.</p>
+    let h = `${inboxSwitch('inbox')}<h1>Inbox</h1><p class="muted">Für deine abgetippten Mitschriften. Erst sammeln, später in Ruhe einem Thema zuordnen oder zur Karte machen. Mehrere Notizen auf einmal: mit einer Zeile <code>---</code> trennen.</p>
       <div class="box"><textarea id="notetext" rows="6" placeholder="Mitschrift abtippen …"></textarea>
       <div class="filters"><select id="notegebiet"><option value="">Gebiet (optional)</option>${gebietOptions(S.lastGebiet, LP.ui.fach === 'alle' ? null : LP.ui.fach)}</select>
       <button class="btn primary" data-act="note-add">Speichern</button><span class="muted small">Strg + Enter</span></div></div>
@@ -393,6 +396,39 @@
           ${n.status !== 'erledigt' ? `<button class="btn small" data-act="note-status" data-s="erledigt" data-id="${n.id}">Erledigt</button>` : `<button class="btn small" data-act="note-status" data-s="offen" data-id="${n.id}">Wieder öffnen</button>`}
           <button class="btn small ghost" data-act="note-del" data-id="${n.id}">Löschen</button>
         </div><div class="cardform" id="cf-${n.id}"></div></div>`;
+    }
+    return h;
+  };
+
+  function inboxSwitch(on) {
+    const n = LP.db.all('mark').filter(m => inFach(m) && !m.done).length;
+    return `<div class="tabs top"><a class="${on === 'inbox' ? 'on' : ''}" href="#/inbox">Notizen</a><a class="${on === 'marks' ? 'on' : ''}" href="#/markierungen">Markierungen (${n})</a></div>`;
+  }
+
+  // Markierungen aus den Skripten, gesammelt
+  views.markierungen = () => {
+    const T = LP.marks.TYPES;
+    const type = S.markType || 'alle', showDone = !!S.markDone;
+    const all = LP.db.all('mark').filter(inFach);
+    const list = all.filter(m => (type === 'alle' || m.type === type) && (showDone || !m.done))
+      .sort((a, b) => (cache().rank.get((LP.db.get(a.topic) || {}).source) || 0) - (cache().rank.get((LP.db.get(b.topic) || {}).source) || 0) || b.createdAt - a.createdAt);
+    let h = `${inboxSwitch('marks')}<h1>Markierungen</h1>
+      <p class="muted">Alles, was du im Skript markiert hast. „Nachfrage“ kannst du mit einer Frage versehen und als geklärt abhaken. „Für Mindmap“ erscheint als ◆-Punkt in der Mindmap des Kapitels.</p>
+      <div class="tabs">${['alle', ...Object.keys(T)].map(k => `<button class="${type === k ? 'on' : ''}" data-act="marktype" data-t="${k}">${k === 'alle' ? 'Alle' : T[k].icon + ' ' + T[k].label} (${all.filter(m => (k === 'alle' || m.type === k) && !m.done).length})</button>`).join('')}</div>
+      <label class="small"><input type="checkbox" data-change="markdone" ${showDone ? 'checked' : ''}> erledigte zeigen</label>`;
+    if (!list.length) return h + '<p class="muted">Keine Markierungen. Markiere im Skript eine Textstelle, dann erscheint sie hier.</p>';
+    let lastSrc = '';
+    for (const m of list) {
+      const t = LP.db.get(m.topic); const src = t && LP.db.get(t.source);
+      const chId = t && cache().chapterOf.get(t.id);
+      if (src && src.id !== lastSrc) { h += `<h3 class="path">${esc(src.name)}</h3>`; lastSrc = src.id; }
+      h += `<div class="note mk ${m.done ? 'done' : ''}"><div class="mk-text hl-${m.type}">${T[m.type].icon} ${esc(m.text)}</div>
+        <small>${t ? `<a href="#/thema/${chId && chId !== t.id ? chId : t.id}" data-act="goto-mark" data-tid="${t.id}">${esc(t.title)}</a>` : '(Abschnitt nicht mehr vorhanden)'} · ${fmtDate(m.createdAt)}</small>
+        ${m.type === 'frage' ? `<textarea rows="2" placeholder="Deine Frage dazu …" data-change="mark-note" data-id="${m.id}">${esc(m.note || '')}</textarea>` : (m.note ? `<p>${esc(m.note)}</p>` : '')}
+        <div class="actions">
+          <select data-change="mark-type" data-id="${m.id}">${Object.keys(T).map(k => `<option value="${k}" ${m.type === k ? 'selected' : ''}>${T[k].label}</option>`).join('')}</select>
+          <button class="btn small" data-act="mark-done" data-id="${m.id}">${m.done ? 'Wieder öffnen' : (m.type === 'frage' ? 'Geklärt' : 'Erledigt')}</button>
+          <button class="btn small ghost" data-act="mark-del" data-id="${m.id}">Löschen</button></div></div>`;
     }
     return h;
   };
@@ -496,10 +532,12 @@
     const name = views[parts[0]] ? parts[0] : 'heute';
     const arg = parts.slice(1).join('/');
     document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === name ||
-      (name === 'thema' || name === 'mindmap') && a.dataset.nav === 'themen' || (name === 'fall' && a.dataset.nav === 'faelle') || ((name === 'deck' || name === 'lernen') && a.dataset.nav === 'karten')));
+      (name === 'thema' || name === 'mindmap') && a.dataset.nav === 'themen' || (name === 'markierungen' && a.dataset.nav === 'inbox') || (name === 'fall' && a.dataset.nav === 'faelle') || ((name === 'deck' || name === 'lernen') && a.dataset.nav === 'karten')));
     document.querySelectorAll('[data-fach]').forEach(b => b.classList.toggle('on', b.dataset.fach === LP.ui.fach));
     app.innerHTML = views[name](arg);
     if (name === 'mindmap') drawMM();
+    if (name === 'thema' && LP.marks) LP.marks.apply();
+    if (name === 'thema' && S.jumpTo) { const el = document.getElementById('h-' + S.jumpTo); S.jumpTo = null; if (el) { setTimeout(() => el.scrollIntoView(), 50); route.keepScroll = true; } }
     if (!route.keepScroll) window.scrollTo(0, 0);
     route.keepScroll = false;
   }
@@ -532,8 +570,8 @@
   };
   A['mm-node'] = el => {
     const id = el.dataset.id;
-    const kids = cache().kids.get(id) || [];
-    if (kids.length) { if (S.mm.open.has(id) && S.mm.selected === id) S.mm.open.delete(id); else S.mm.open.add(id); }
+    const hasKids = (cache().kids.get(id) || []).length || LP.db.all('mark').some(m => m.topic === id && m.type === 'mindmap' && !m.done);
+    if (hasKids) { if (S.mm.open.has(id) && S.mm.selected === id) S.mm.open.delete(id); else S.mm.open.add(id); }
     S.mm.selected = id; drawMM();
   };
   A['mm-close'] = () => { S.mm.selected = null; drawMM(); };
@@ -623,7 +661,15 @@
     await LP.db.clearAll(); localStorage.removeItem('lp.sync'); location.hash = '#/heute'; location.reload();
   };
 
+  A.marktype = el => { S.markType = el.dataset.t; rerender(); };
+  A['mark-done'] = el => { const m = LP.db.get(el.dataset.id); m.done = !m.done; LP.db.put(m); rerender(); };
+  A['mark-del'] = el => { if (confirm('Markierung löschen?')) { LP.db.remove(el.dataset.id); rerender(); } };
+  A['goto-mark'] = el => { S.jumpTo = el.dataset.tid; };
+
   const CH = {};
+  CH.markdone = el => { S.markDone = el.checked; rerender(); };
+  CH['mark-note'] = el => { const m = LP.db.get(el.dataset.id); m.note = el.value; LP.db.put(m); };
+  CH['mark-type'] = el => { const m = LP.db.get(el.dataset.id); m.type = el.value; LP.db.put(m); rerender(); };
   CH.casegebiet = el => { S.caseGebiet = el.value; rerender(); };
   CH.onlyread = el => { S.onlyRead = el.checked; rerender(); };
   CH['note-topic'] = el => { const n = LP.db.get(el.dataset.id); const t = LP.db.get(el.value); n.topic = el.value || null; if (t) { n.gebiet = t.gebiet; n.fach = t.fach; } n.status = el.value ? 'zugeordnet' : 'offen'; LP.db.put(n); toast(el.value ? 'Zugeordnet.' : 'Zuordnung entfernt.'); rerender(); };
@@ -706,5 +752,5 @@
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
   })();
 
-  LP.app = { route, cache, invalidate, S };
+  LP.app = { route, cache, invalidate, S, rerender, toast };
 })(window.LP);

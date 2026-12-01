@@ -18,6 +18,11 @@ window.LP = window.LP || {};
     const topics = LP.db.all('topic');
     const kids = new Map();
     topics.forEach(t => { if (!kids.has(t.parent)) kids.set(t.parent, []); kids.get(t.parent).push(t); });
+    // „Für Mindmap“-Markierungen aus dem Skript als eigene ◆-Punkte unter ihrer Überschrift
+    LP.db.all('mark').filter(m => m.type === 'mindmap' && !m.done).forEach(m => {
+      if (!kids.has(m.topic)) kids.set(m.topic, []);
+      kids.get(m.topic).push({ id: m.id, title: '◆ ' + (m.text.length > 140 ? m.text.slice(0, 140) + ' …' : m.text), parent: m.topic, order: 1e9 + m.createdAt, isMark: true });
+    });
     kids.forEach(a => a.sort((x, y) => x.order - y.order));
     const mk = (t, d) => ({ t, d, children: (kids.get(t.id) || []).map(c => mk(c, d + 1)) });
     const root = LP.db.get(rootId);
@@ -54,7 +59,7 @@ window.LP = window.LP || {};
     }
     for (const n of nodes) {
       const hidden = n.children.length && !open.has(n.t.id);
-      const cls = ['mm-node', 'd' + Math.min(n.d, 3), unsure[n.t.id] ? 'unsure' : '', selected === n.t.id ? 'sel' : '', hidden ? 'closed' : ''].join(' ');
+      const cls = ['mm-node', 'd' + Math.min(n.d, 3), n.t.isMark ? 'mark' : '', unsure[n.t.id] ? 'unsure' : '', selected === n.t.id ? 'sel' : '', hidden ? 'closed' : ''].join(' ');
       s += `<g class="${cls}" data-act="mm-node" data-id="${n.t.id}" transform="translate(${n.x},${n.y})">`;
       s += `<rect width="${W}" height="${n.h}" rx="8"/>`;
       n.lines.forEach((l, i) => { s += `<text x="${PAD}" y="${PAD + 12 + i * LINE}">${LP.esc(l)}</text>`; });
@@ -70,7 +75,7 @@ window.LP = window.LP || {};
   function renderOutline(container, tree, open, unsure, selected) {
     const node = n => {
       const hidden = n.children.length && !open.has(n.t.id);
-      const cls = ['mo-node', 'd' + Math.min(n.d, 3), unsure[n.t.id] ? 'unsure' : '', selected === n.t.id ? 'sel' : '', hidden ? 'closed' : ''].join(' ');
+      const cls = ['mo-node', 'd' + Math.min(n.d, 3), n.t.isMark ? 'mark' : '', unsure[n.t.id] ? 'unsure' : '', selected === n.t.id ? 'sel' : '', hidden ? 'closed' : ''].join(' ');
       let h = `<li><div class="${cls}" data-act="mm-node" data-id="${n.t.id}">${LP.esc(n.t.title)}${hidden ? `<b class="mo-badge">+${n.children.length}</b>` : ''}${unsure[n.t.id] ? ' <span class="mm-flag">⚑</span>' : ''}</div>`;
       if (!hidden && n.children.length) h += '<ul>' + n.children.map(node).join('') + '</ul>';
       return h + '</li>';
