@@ -532,12 +532,13 @@
     const name = views[parts[0]] ? parts[0] : 'heute';
     const arg = parts.slice(1).join('/');
     document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === name ||
-      (name === 'thema' || name === 'mindmap') && a.dataset.nav === 'themen' || (name === 'markierungen' && a.dataset.nav === 'inbox') || (name === 'fall' && a.dataset.nav === 'faelle') || ((name === 'deck' || name === 'lernen') && a.dataset.nav === 'karten')));
+      (name === 'thema' || name === 'mindmap') && a.dataset.nav === 'themen' || (name === 'markierungen' && a.dataset.nav === 'inbox') || ((name === 'suche' || name === 'stichwort') && a.dataset.nav === 'themen') || (name === 'fall' && a.dataset.nav === 'faelle') || ((name === 'deck' || name === 'lernen') && a.dataset.nav === 'karten')));
     document.querySelectorAll('[data-fach]').forEach(b => b.classList.toggle('on', b.dataset.fach === LP.ui.fach));
     app.innerHTML = views[name](arg);
     if (name === 'mindmap') drawMM();
     if (name === 'thema' && LP.marks) LP.marks.apply();
     if (name === 'thema' && S.jumpTo) { const el = document.getElementById('h-' + S.jumpTo); S.jumpTo = null; if (el) { setTimeout(() => el.scrollIntoView(), 50); route.keepScroll = true; } }
+    (LP.app.after || []).forEach(f => f(name, arg));
     if (!route.keepScroll) window.scrollTo(0, 0);
     route.keepScroll = false;
   }
@@ -752,5 +753,5 @@
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
   })();
 
-  LP.app = { route, cache, invalidate, S, rerender, toast };
+  LP.app = { route, cache, invalidate, S, rerender, toast, views, A, CH, inFach, faecher, gName, fmtDate, after: [] };
 })(window.LP);
