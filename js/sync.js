@@ -7,7 +7,7 @@ window.LP = window.LP || {};
   const LS = 'lp.sync';
   const BUCKETS = {
     inhalt: ['source', 'topic', 'card', 'case'],
-    fortschritt: ['note', 'state', 'log', 'settings', 'mark']
+    fortschritt: ['note', 'state', 'log', 'settings', 'mark', 'mmlink']
   };
   const bucketOf = kind => Object.keys(BUCKETS).find(b => BUCKETS[b].includes(kind));
 

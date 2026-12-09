@@ -50,9 +50,15 @@ Skripte, Karten und Lernstand liegen in deiner Dropbox, nicht im Browser. Ein ne
 
 Am eigenen Rechner bleibt die Verbindung dauerhaft bestehen. Uni-Rechner, die beim Abmelden alles löschen, fragen beim nächsten Mal wieder nach Schritt 1.
 
-## Mindmap-Werkstatt (eigene Mindmaps)
+## Mindmaps (nur deine eigenen)
 
-In jeder Kapitel-Mindmap gibt es unten „Eigene Mindmap in der Mindmap-Werkstatt“: Gliederung oder Skripttext kopieren, in der Werkstatt (https://claude.ai/artifact/MpzUnURWj3ZofakcXq1tTN) unter **Text** bzw. **Material für die KI** einfügen, dort abfragen und in der Lernplattform bewerten. Die Werkstatt speichert in deinem Claude-Konto und ist damit ebenfalls an jedem Rechner verfügbar.
+Die App erzeugt keine eigenen Mindmaps mehr. Deine Mindmaps baust du in der Mindmap-Werkstatt (https://claude.ai/artifact/MpzUnURWj3ZofakcXq1tTN, gespeichert in deinem Claude-Konto).
+
+- Im Themenbaum hat jedes **Gebiet** (z. B. „Grundlagen IPR/IZPR“) und jedes **Kapitel** einen Mindmap-Knopf.
+- **Gefüllt „Mindmap“** = deine Mindmap existiert. **Gestrichelt „+ Mindmap“** = noch keine.
+- „+ Mindmap“ ⇒ „Mindmap in der Werkstatt anlegen“ legt sie dort mit passendem Bereich und Titel an und verknüpft sie. Eine schon vorhandene Werkstatt-Mindmap kannst du über ihre Adresse (`…#m-…`) verknüpfen.
+- Nach dem Abfragen in der Werkstatt bewertest du dich in der App (Kaum/Lückenhaft/Gut/Sicher); daraus plant sie die nächste Wiederholung und die Prozent-Statistik. Eine Gebiets-Mindmap zählt für alle Kapitel des Gebiets.
+- „Für Mindmap“-Markierungen aus dem Skript stehen auf der Mindmap-Seite als Liste zum Übertragen und Abhaken.
 
 Ohne Verbindung geht der Abgleich von Hand: **Daten ⇒ Sicherung herunterladen** auf dem einen Gerät, **Sicherung einspielen** auf dem anderen.
 

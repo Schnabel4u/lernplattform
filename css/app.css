@@ -220,3 +220,11 @@ details.werkstatt { margin-top: 1rem; }
 details.werkstatt > summary, .hero details > summary { cursor: pointer; font-weight: 600; color: var(--accent); }
 details.werkstatt ol { padding-left: 1.2rem; }
 .hero details { margin-top: 1rem; }
+/* Mindmap-Knöpfe: gefüllt = eigene Mindmap vorhanden, umrandet = noch keine */
+.mmbtn { font-size: .78rem; text-decoration: none; border: 1.5px dashed var(--line); color: var(--muted, #777); border-radius: 999px; padding: .05rem .55rem; white-space: nowrap; }
+.mmbtn.on { background: var(--accent); border: 1.5px solid var(--accent); color: #fff; font-weight: 600; }
+@media (prefers-color-scheme: dark) { .mmbtn.on { color: #10201e; } }
+.mmbtn.big { font-size: .9rem; padding: .2rem .8rem; }
+.btn.mmfull { background: var(--accent); border-color: var(--accent); color: #fff; }
+.gebietmm { margin: .3rem 0 .6rem; display: flex; align-items: center; gap: .6rem; }
+ul.marks li { margin: .3rem 0; }
