@@ -229,3 +229,9 @@ details.werkstatt ol { padding-left: 1.2rem; }
 .gebietmm { margin: .3rem 0 .6rem; display: flex; align-items: center; gap: .6rem; }
 ul.marks li { margin: .3rem 0; }
 ul.chapters li a.mmbtn { flex: 0 0 auto; }
+.mmpick details.gebiet > summary { display: block; }
+.mmpick .mmsk { margin: .4rem 0 .6rem 1rem; }
+.mmpick ul.mmchs { margin: .2rem 0 0 1.4rem; }
+.mmpick label.chk { cursor: pointer; }
+.mmpick input[type=checkbox] { width: 1.05rem; height: 1.05rem; vertical-align: -2px; }
+#mmtitle { width: 100%; max-width: 30rem; }

@@ -52,19 +52,17 @@
   // ---------- Lernlogik
   const isRead = chId => !!(st('read', chId) || {}).readAt;
   const mmState = key => st('mm', key);
+  // Eigene Mindmaps: Datensatz kind 'mmlink' (id 'mm:<key>') mit mapId (Werkstatt), title, chapters (Kapitel-IDs)
+  // und gebiete (ganze Gebiete, auch künftige Kapitel). Ältere Schlüssel 'G:<gebiet>' gelten für das ganze Gebiet.
   const mmLink = key => LP.db.get('mm:' + key);
   const allLinks = () => LP.db.all('mmlink').filter(l => inFach(l));
   const WERK = LP.MINDMAP_WERKSTATT;
   const mmOpenUrl = mapId => WERK + '#m-' + mapId;
-  function mmMapId(key) { let h = 5381; for (const ch of key) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return 'lp' + h.toString(36) + key.length.toString(36); }
   const hex = str => [...new TextEncoder().encode(str)].map(b => b.toString(16).padStart(2, '0')).join('');
-  const mmNewUrl = T => WERK + '#n-' + mmMapId(T.key) + '-' + hex(T.bereich + '\n' + T.title);
-  function setLink(key, mapId) {
-    const T = mmTarget(key); if (!T) return;
-    LP.db.put({ id: 'mm:' + key, kind: 'mmlink', key, mapId, title: T.title, fach: T.fach, gebiet: T.gebiet, createdAt: now() });
-    if (!mmState(key)) setSt('mm', key, { due: srs.startOfDay(now()) + srs.DAY, reps: 0, ease: 2.5, interval: 0 });
-  }
-  // Anteil eines Gebiets, der in Mindmaps sitzt: Gebiets-Mindmap gilt für alle Kapitel, sonst Kapitel-Mindmaps
+  const mmNewUrl = l => WERK + '#n-' + l.mapId + '-' + hex('Schwerpunkt ' + ((LP.fach(l.fach) || {}).name || '') + '\n' + l.title);
+  const linkGebiete = l => (l.gebiete || []).concat(String(l.key).startsWith('G:') ? [l.key.slice(2)] : []);
+  function linkChapters(l) { const gs = linkGebiete(l); return [...new Set((l.chapters || []).concat(cache().chapters.filter(ch => gs.includes(ch.gebiet)).map(ch => ch.id)))]; }
+  const mmsOf = chId => LP.db.all('mmlink').filter(l => linkChapters(l).includes(chId));
   const gradeF = s => !s || !s.lastGrade ? 0 : s.lastGrade >= 3 ? 1 : s.lastGrade === 2 ? 0.5 : 0;
   function cardDue(c, end) { const s = st('card', c.id); return s && s.reps !== undefined && s.last && !s.suspended && s.due <= end; }
   function cardNew(c) { const s = st('card', c.id); return !s || (!s.last && !s.suspended); }
@@ -142,11 +140,12 @@
     const c = cache();
     const chs = c.chapters.filter(x => x.gebiet === g.id);
     const read = chs.filter(x => isRead(x.id)).length;
-    const links = LP.db.all('mmlink').filter(l => l.gebiet === g.id), mm = links.filter(l => (mmState(l.key) || {}).reps > 0).length;
+    const chIdSet = new Set(chs.map(x => x.id));
+    const links = LP.db.all('mmlink').filter(l => linkChapters(l).some(id => chIdSet.has(id))), mm = links.filter(l => (mmState(l.key) || {}).reps > 0).length;
     const cases = c.cases.filter(x => x.gebiet === g.id), cs = cases.filter(x => st('case', x.id)).length;
     const cards = c.cards.filter(x => x.gebiet === g.id), cl = cards.filter(x => (st('card', x.id) || {}).last).length;
-    const gl = mmLink('G:' + g.id), gf = gl ? gradeF(mmState('G:' + g.id)) : 0;
-    let mmKnown = 0; chs.forEach(ch => { mmKnown += Math.max(gf, mmLink(ch.id) ? gradeF(mmState(ch.id)) : 0); });
+    const cover = new Map(); links.forEach(l => { const f = gradeF(mmState(l.key)); linkChapters(l).forEach(id => cover.set(id, Math.max(cover.get(id) || 0, f))); });
+    let mmKnown = 0; chs.forEach(ch => { mmKnown += cover.get(ch.id) || 0; });
     const mmTotal = chs.length;
     const grades = [0, 0, 0, 0]; cases.forEach(x => { const s = st('case', x.id); if (s && s.lastGrade) grades[s.lastGrade]++; });
     return { chs: chs.length, read, mm, nLinks: links.length, cases: cases.length, cs, cards: cards.length, cl, mmPct: pct(mmKnown, mmTotal), caseGrades: grades };
@@ -172,18 +171,18 @@
         const sum = gebietSummary(g);
         const openKey = 'lp.open.' + g.id;
         h += `<details class="gebiet" data-key="${openKey}" ${localStorage.getItem(openKey) === '0' ? '' : 'open'}><summary><span>${esc(g.name)}</span>${chain(sum)}</summary>
-          <p class="gebietmm">${mmBtn('G:' + g.id, 'big')} <span class="muted small">Mindmap für das ganze Gebiet</span></p>`;
+          <p class="gebietmm"><span class="small muted">Mindmaps:</span> ${LP.db.all('mmlink').filter(l => linkChapters(l).some(id => (LP.db.get(id) || {}).gebiet === g.id)).map(mmChip).join(' ')} ${mmPlus(f.id, 'G:' + g.id, '+ Neue Mindmap')}</p>`;
         if (!sk.length) h += '<p class="muted">Noch kein Skript eingelesen.</p>';
         for (const s of sk) {
           const root = c.topics.find(t => t.source === s.id && t.parent === null);
           const chs = c.chapters.filter(t => t.source === s.id);
           h += `<h4><a href="#/thema/${root ? root.id : ''}">${esc(s.name)}</a></h4><ul class="chapters">`;
           for (const ch of chs) {
-            const r = isRead(ch.id), m = mmLink(ch.id) && mmState(ch.id);
+            const r = isRead(ch.id), ms = mmsOf(ch.id), m = ms.length ? ms.map(x => mmState(x.key) || {}).sort((a, b) => (a.due || 0) - (b.due || 0))[0] : null;
             const mmDueNow = m && m.due <= srs.endOfDay(now());
             h += `<li><span class="dots"><i class="${r ? 'on' : ''}" title="gelesen"></i><i class="${m && m.reps ? 'on' : ''} ${mmDueNow ? 'due' : ''}" title="Mindmap wiederholt"></i></span>
               <a href="#/thema/${ch.id}">${esc(ch.title)}</a>
-              ${mmBtn(ch.id)}</li>`;
+              ${ms.length ? ms.map(mmChip).join(' ') : mmPlus(f.id, ch.id, '+')}</li>`;
           }
           h += '</ul>';
         }
@@ -224,7 +223,7 @@
     return `${crumbs(t)}<h1>${LP.mdInline(t.title)}</h1>
       <div class="actions">
         ${ch ? `<button class="btn ${r ? '' : 'primary'}" data-act="read" data-id="${ch.id}">${r ? '✓ Gelesen' : 'Als gelesen markieren'}</button>
-        ${mmLink(ch.id) ? `<a class="btn mmfull" href="#/mindmap/${ch.id}">Mindmap${ch.id !== id ? ' zum Kapitel' : ''}</a>` : `<a class="btn" href="#/mindmap/${ch.id}">+ Mindmap${ch.id !== id ? ' zum Kapitel' : ''}</a>`}` : ''}
+        ${mmsOf(ch.id).map(l => `<a class="btn mmfull" href="#/mindmap/${l.key}">Mindmap: ${esc(short(l.title, 30))}</a>`).join('') || `<a class="btn" href="#/mmwahl/neu/${ch.fach}/${ch.id}">+ Mindmap</a>`}` : ''}
         <button class="btn" data-act="notiz-hier" data-id="${id}">Notiz hinzufügen</button>
       </div>
       ${ch && ch.id !== id ? `<p class="muted">Teil des Kapitels <a href="#/thema/${ch.id}">${esc(ch.title)}</a>.</p>` : ''}
@@ -235,45 +234,70 @@
       <article class="skript">${body || '<p class="muted">Kein Text unter dieser Überschrift.</p>'}</article>`;
   };
 
-  // Mindmap: nur eigene Mindmaps aus der Mindmap-Werkstatt. Verknüpfbar an einem Kapitel oder am ganzen Gebiet.
-  // Schlüssel: Kapitel-ID oder 'G:<gebiet>'.
-  function mmTarget(key) {
-    if (key.startsWith('G:')) {
-      const gid = key.slice(2), g = LP.gebiet(gid); if (!g) return null;
-      const fach = LP.gebietFach(gid), f = LP.fach(fach);
-      return { key, title: g.name, fach, gebiet: gid, isGebiet: true, bereich: 'Schwerpunkt ' + (f ? f.name : '') };
-    }
-    const t = LP.db.get(key); if (!t) return null;
-    const f = LP.fach(t.fach);
-    return { key, title: t.title.replace(/[*_`]/g, ''), fach: t.fach, gebiet: t.gebiet, isGebiet: false, bereich: 'Schwerpunkt ' + (f ? f.name : ''), topic: t };
-  }
-  const mmBtn = (key, cls) => { const l = mmLink(key);
-    return l ? `<a class="mmbtn on ${cls || ''}" href="#/mindmap/${key}" title="Deine Mindmap ist angelegt">Mindmap</a>`
-      : `<a class="mmbtn ${cls || ''}" href="#/mindmap/${key}" title="Noch keine Mindmap">+ Mindmap</a>`; };
-  views.mindmap = (key) => {
-    const T = mmTarget(key);
-    if (!T) return '<p>Nicht gefunden.</p>';
-    const l = mmLink(key), s = mmState(key) || {};
-    const head = T.isGebiet ? `<nav class="crumbs"><a href="#/themen">${esc((LP.fach(T.fach) || {}).name || '')}</a> › ${esc(T.title)}</nav>` : crumbs(T.topic);
-    // „Für Mindmap“-Markierungen aus den Skripten dieses Kapitels bzw. Gebiets
+  // ---------- Mindmaps (nur eigene aus der Mindmap-Werkstatt)
+  const short = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  const mmChip = l => `<a class="mmbtn on" href="#/mindmap/${l.key}" title="Deine Mindmap: ${esc(l.title)}">◉ ${esc(short(l.title, 28))}</a>`;
+  const mmPlus = (fach, pre, label) => `<a class="mmbtn" href="#/mmwahl/neu/${fach}/${pre}" title="Neue Mindmap anlegen">${label || '+ Mindmap'}</a>`;
+
+  // Auswahl, für welche Kapitel eine Mindmap gilt (neu oder ändern)
+  views.mmwahl = arg => {
+    const [mode, a1, a2] = arg.split('/');
+    const l = mode === 'edit' ? mmLink(a1) : null;
+    const fach = l ? l.fach : a1, f = LP.fach(fach); if (!f) return '<p>Fach nicht gefunden.</p>';
     const c = cache();
-    const inScope = id => { const tp = LP.db.get(id); if (!tp) return false; if (T.isGebiet) return tp.gebiet === T.gebiet; return c.chapterOf.get(id) === key; };
-    const marks = LP.db.all('mark').filter(m => m.type === 'mindmap' && !m.done && inScope(m.topic));
+    let pre = new Set(), preG = new Set(), title = '';
+    if (l) { (l.chapters || []).forEach(x => pre.add(x)); linkGebiete(l).forEach(x => preG.add(x)); title = l.title; }
+    else if (a2 && a2.startsWith('G:')) { preG.add(a2.slice(2)); title = (LP.gebiet(a2.slice(2)) || {}).name || ''; }
+    else if (a2) { const t = LP.db.get(a2); if (t) { pre.add(a2); title = t.title.replace(/[*_`]/g, ''); } }
+    const openG = new Set([...preG, ...[...pre].map(id => (LP.db.get(id) || {}).gebiet)]);
+    let h = `<nav class="crumbs"><a href="#/themen">${esc(f.name)}</a> › Mindmap</nav><h1>${l ? 'Mindmap: Themen ändern' : 'Neue Mindmap'}</h1>
+      <p class="muted">Leg selbst fest, welche Themen diese Mindmap abdeckt: ein ganzes Gebiet, ein ganzes Skript oder beliebige einzelne Kapitel, auch aus verschiedenen Skripten.</p>
+      <div class="form"><label>Name der Mindmap <input type="text" id="mmtitle" value="${esc(title)}" placeholder="z. B. Allgemeiner Teil IPR"></label></div>
+      <div class="mmpick">`;
+    for (const g of f.gebiete) {
+      const sk = c.srcs.filter(s => s.gebiet === g.id && s.art === 'skript');
+      h += `<details class="gebiet" ${openG.has(g.id) ? 'open' : ''}><summary><label class="chk"><input type="checkbox" data-change="mmsel" data-lvl="g" data-g="${g.id}" ${preG.has(g.id) ? 'checked' : ''}> <b>${esc(g.name)}</b> <span class="muted small">(ganzes Gebiet, auch später eingelesene Kapitel)</span></label></summary>`;
+      for (const s of sk) {
+        const chs = c.chapters.filter(t => t.source === s.id);
+        h += `<div class="mmsk"><label class="chk"><input type="checkbox" data-change="mmsel" data-lvl="s" data-s="${s.id}" data-g="${g.id}" ${chs.length && chs.every(x => pre.has(x.id) || preG.has(g.id)) ? 'checked' : ''}> <b>${esc(s.name)}</b> <span class="muted small">(ganzes Skript)</span></label><ul class="plain mmchs">`;
+        for (const ch of chs) {
+          const other = mmsOf(ch.id).filter(x => !l || x.key !== l.key);
+          h += `<li><label class="chk"><input type="checkbox" name="mmch" value="${ch.id}" data-change="mmsel" data-lvl="c" data-s="${s.id}" data-g="${g.id}" ${pre.has(ch.id) || preG.has(g.id) ? 'checked' : ''}> ${esc(ch.title)}</label>${other.length ? ` <span class="small muted">schon in: ${other.map(x => esc(short(x.title, 24))).join(', ')}</span>` : ''}</li>`;
+        }
+        h += '</ul></div>';
+      }
+      h += '</details>';
+    }
+    h += `</div>${l ? '' : `<details class="box"><summary>Schon in der Werkstatt angelegt? Adresse einfügen statt neu anlegen</summary>
+        <p class="small">In der Werkstatt die Mindmap öffnen und die Adresse aus der Adresszeile kopieren (endet auf <code>#m-…</code>).</p>
+        <input type="url" id="mmlinkurl" placeholder="https://claude.ai/artifact/…#m-…"></details>`}
+      <div class="actions"><button class="btn primary" data-act="mm-save" data-fach="${fach}" ${l ? `data-key="${l.key}"` : ''}>${l ? 'Speichern' : 'Anlegen und in der Werkstatt öffnen ↗'}</button>
+      <a class="btn ghost" href="${l ? '#/mindmap/' + l.key : '#/themen'}">Abbrechen</a></div>`;
+    return h;
+  };
+
+  views.mindmap = key => {
+    const l = mmLink(key);
+    if (!l) return '<h1>Mindmap</h1><p>Diese Mindmap gibt es nicht (mehr). <a href="#/themen">Zum Themenbaum</a></p>';
+    const c = cache(), s = mmState(key) || {};
+    const chIds = linkChapters(l), chSet = new Set(chIds), gs = linkGebiete(l);
+    const f = LP.fach(l.fach) || { gebiete: [] };
+    let scope = '';
+    for (const g of f.gebiete) {
+      if (gs.includes(g.id)) { scope += `<li><b>${esc(g.name)}</b> (ganzes Gebiet)</li>`; continue; }
+      const chs = c.chapters.filter(ch => ch.gebiet === g.id && chSet.has(ch.id));
+      if (chs.length) scope += `<li><b>${esc(g.name)}</b>: ${chs.map(ch => `<a href="#/thema/${ch.id}">${esc(ch.title)}</a>`).join(' · ')}</li>`;
+    }
+    const marks = LP.db.all('mark').filter(m => m.type === 'mindmap' && !m.done && chSet.has(c.chapterOf.get(m.topic)));
     const markList = marks.length ? `<section class="box"><h2>◆ Für die Mindmap markiert (${marks.length})</h2><p class="muted small">Diese Stellen hast du im Skript markiert. Übertrag sie in deine Mindmap und hak sie hier ab.</p>
-      <ul class="plain marks">${marks.map(m => `<li><button class="btn small ghost" data-act="mm-markdone" data-id="${m.id}" title="Übertragen">✓</button> ${esc(m.text.length > 220 ? m.text.slice(0, 220) + ' …' : m.text)} <a class="small" href="#/thema/${m.topic}">Stelle</a></li>`).join('')}</ul></section>` : '';
-    if (!l) return `${head}<h1>Mindmap: ${esc(T.title)}</h1>
-      <p>Hier gibt es noch keine Mindmap. Deine Mindmaps baust du selbst in der <b>Mindmap-Werkstatt</b>. ${T.isGebiet ? 'Diese Mindmap gilt für das <b>ganze Gebiet</b>.' : ''}</p>
-      <div class="actions"><a class="btn primary" href="${mmNewUrl(T)}" target="_blank" rel="noopener" data-act="mm-create" data-key="${key}">Mindmap in der Werkstatt anlegen ↗</a></div>
-      <details class="box"><summary>Schon eine Mindmap in der Werkstatt? Hier verknüpfen</summary>
-        <p class="small">In der Werkstatt die Mindmap öffnen, die Adresse aus der Adresszeile kopieren (sie endet auf <code>#m-…</code>) und hier einfügen.</p>
-        <div class="actions"><input type="url" id="mmlinkurl" placeholder="https://claude.ai/artifact/…#m-…"><button class="btn" data-act="mm-linkurl" data-key="${key}">Verknüpfen</button></div></details>
-      ${markList}`;
+      <ul class="plain marks">${marks.map(m => `<li><button class="btn small ghost" data-act="mm-markdone" data-id="${m.id}" title="Übertragen">✓</button> ${esc(short(m.text, 220))} <a class="small" href="#/thema/${m.topic}">Stelle</a></li>`).join('')}</ul></section>` : '';
     const preview = [1, 2, 3, 4].map(g => srs.label(srs.next(s, g, 'mm').interval));
     const due = s.due && s.due <= srs.endOfDay(now());
-    return `${head}<h1>Mindmap: ${esc(T.title)}</h1>
+    return `<nav class="crumbs"><a href="#/themen">${esc(f.name || '')}</a> › Mindmap</nav><h1>Mindmap: ${esc(l.title)}</h1>
+      <section class="box"><h2>Deckt ab</h2><ul class="plain">${scope || '<li class="muted">Noch keine Themen gewählt.</li>'}</ul>
+      <a class="btn small" href="#/mmwahl/edit/${key}">Themen ändern</a></section>
       <p class="muted">${due ? '<b>Heute zur Wiederholung fällig.</b> ' : s.due ? `Nächste Wiederholung: ${fmtDate(s.due)}. ` : ''}Öffne deine Mindmap, frag sie dort ab („Abfragen“) und bewerte dich danach hier. Daraus plant die App die nächste Wiederholung.</p>
       <div class="actions"><a class="btn primary big" href="${mmOpenUrl(l.mapId)}" target="_blank" rel="noopener">Mindmap öffnen ↗</a>
-      ${T.isGebiet ? '' : `<a class="btn" href="#/thema/${key}">Skript</a>`}
       <button class="btn" data-act="mm-copy" data-key="${key}">Skripttext für den KI-Check kopieren</button></div>
       <div class="rate"><p>Wie gut konntest du die Mindmap aus dem Kopf nachbauen?</p>
         <button class="g1" data-act="mm-rate" data-key="${key}" data-g="1">Kaum<small>${preview[0]}</small></button>
@@ -281,7 +305,7 @@
         <button class="g3" data-act="mm-rate" data-key="${key}" data-g="3">Gut<small>${preview[2]}</small></button>
         <button class="g4" data-act="mm-rate" data-key="${key}" data-g="4">Sicher<small>${preview[3]}</small></button></div>
       ${markList}
-      <p class="muted small">Verknüpft mit der Werkstatt-Mindmap <code>${esc(l.mapId)}</code>. <a href="#" data-act="mm-unlink" data-key="${key}">Verknüpfung lösen</a> (löscht nichts in der Werkstatt).</p>`;
+      <p class="muted small">Verknüpft mit der Werkstatt-Mindmap <code>${esc(l.mapId)}</code>. <a href="#" data-act="mm-unlink" data-key="${key}">Aus der App entfernen</a> (löscht nichts in der Werkstatt).</p>`;
   };
 
   // Fälle
@@ -570,7 +594,7 @@
     const name = views[parts[0]] ? parts[0] : 'heute';
     const arg = parts.slice(1).join('/');
     document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === name ||
-      (name === 'thema' || name === 'mindmap') && a.dataset.nav === 'themen' || (name === 'markierungen' && a.dataset.nav === 'inbox') || ((name === 'suche' || name === 'stichwort') && a.dataset.nav === 'themen') || (name === 'fall' && a.dataset.nav === 'faelle') || ((name === 'deck' || name === 'lernen') && a.dataset.nav === 'karten')));
+      (name === 'thema' || name === 'mindmap' || name === 'mmwahl') && a.dataset.nav === 'themen' || (name === 'markierungen' && a.dataset.nav === 'inbox') || ((name === 'suche' || name === 'stichwort') && a.dataset.nav === 'themen') || (name === 'fall' && a.dataset.nav === 'faelle') || ((name === 'deck' || name === 'lernen') && a.dataset.nav === 'karten')));
     document.querySelectorAll('[data-fach]').forEach(b => b.classList.toggle('on', b.dataset.fach === LP.ui.fach));
     app.innerHTML = views[name](arg);
     if (name === 'thema' && LP.marks) LP.marks.apply();
@@ -605,18 +629,30 @@
     LP.db.put({ id: 'N:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: 'note', text, fach: t.fach, gebiet: t.gebiet, topic: t.id, status: 'zugeordnet', createdAt: now() });
     toast('Notiz gespeichert.'); rerender();
   };
-  A['mm-create'] = el => { setLink(el.dataset.key, mmMapId(el.dataset.key)); setTimeout(rerender, 50); };
-  A['mm-linkurl'] = el => {
-    const v = ($('#mmlinkurl') || {}).value || '', m = v.match(/#m-([a-z0-9]+)/);
-    if (!m) { toast('Das ist keine Werkstatt-Adresse mit #m-… am Ende.'); return; }
-    setLink(el.dataset.key, m[1]); toast('Mindmap verknüpft.'); rerender();
+  A['mm-save'] = el => {
+    const fach = el.dataset.fach, title = ($('#mmtitle').value || '').trim();
+    const gebiete = [...document.querySelectorAll('input[data-lvl="g"]:checked')].map(x => x.dataset.g);
+    const chapters = [...document.querySelectorAll('input[name="mmch"]:checked')].map(x => x.value).filter(id => !gebiete.includes((LP.db.get(id) || {}).gebiet));
+    if (!title) { toast('Bitte einen Namen eingeben.'); return; }
+    if (!gebiete.length && !chapters.length) { toast('Bitte mindestens ein Thema auswählen.'); return; }
+    const first = gebiete[0] || (LP.db.get(chapters[0]) || {}).gebiet;
+    const old = el.dataset.key && mmLink(el.dataset.key);
+    if (old) { LP.db.put(Object.assign({}, old, { title, gebiete, chapters, gebiet: first })); invalidate(); location.hash = '#/mindmap/' + old.key; return; }
+    const urlv = (($('#mmlinkurl') || {}).value || '').trim(), m = urlv.match(/#m-([a-z0-9]+)/);
+    if (urlv && !m) { toast('Das ist keine Werkstatt-Adresse mit #m-… am Ende.'); return; }
+    const key = 'X' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const rec = { id: 'mm:' + key, kind: 'mmlink', key, mapId: m ? m[1] : 'lp' + key.toLowerCase(), title, fach, gebiet: first, gebiete, chapters, createdAt: now() };
+    LP.db.put(rec);
+    setSt('mm', key, { due: srs.startOfDay(now()) + srs.DAY, reps: 0, ease: 2.5, interval: 0 });
+    if (!m) window.open(mmNewUrl(rec), '_blank', 'noopener');
+    toast(m ? 'Mindmap verknüpft.' : 'Mindmap angelegt. Die Werkstatt öffnet sich in einem neuen Tab.');
+    location.hash = '#/mindmap/' + key;
   };
-  A['mm-unlink'] = (el, ev) => { ev.preventDefault(); if (!confirm('Verknüpfung lösen? Die Mindmap in der Werkstatt bleibt erhalten.')) return; LP.db.remove('mm:' + el.dataset.key); rerender(); };
+  A['mm-unlink'] = (el, ev) => { ev.preventDefault(); if (!confirm('Mindmap aus der App entfernen? In der Werkstatt bleibt sie erhalten.')) return; LP.db.remove('mm:' + el.dataset.key); location.hash = '#/themen'; };
   A['mm-markdone'] = el => { const m = LP.db.get(el.dataset.id); if (m) LP.db.put(Object.assign({}, m, { done: true })); rerender(); };
   A['mm-copy'] = async el => {
-    const T = mmTarget(el.dataset.key); const c = cache();
-    const roots = T.isGebiet ? c.chapters.filter(ch => ch.gebiet === T.gebiet) : [T.topic];
-    const txt = roots.map(r => LP.mindmap.toSource(r.id)).join('\n\n');
+    const l = mmLink(el.dataset.key); const c = cache(); const set = new Set(linkChapters(l));
+    const txt = c.chapters.filter(ch => set.has(ch.id)).map(ch => LP.mindmap.toSource(ch.id)).join('\n\n');
     try { await navigator.clipboard.writeText(txt); }
     catch (e) { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
     toast('Skripttext kopiert. In der Werkstatt unter „Mindmap ⇒ Material für die KI“ einfügen.');
@@ -624,7 +660,7 @@
   A['mm-rate'] = el => {
     const key = el.dataset.key, g = +el.dataset.g, s = mmState(key) || {};
     const n = srs.next(s, g, 'mm'); n.lastGrade = g;
-    setSt('mm', key, n); log('mm', key, g, key.startsWith('G:') ? { fach: LP.gebietFach(key.slice(2)), gebiet: key.slice(2) } : undefined);
+    const l = mmLink(key) || {}; setSt('mm', key, n); log('mm', key, g, { fach: l.fach, gebiet: l.gebiet });
     toast('Nächste Mindmap-Wiederholung ' + srs.label(n.interval) + '.');
     location.hash = '#/heute';
   };
@@ -716,6 +752,13 @@
   CH.casegebiet = el => { S.caseGebiet = el.value; rerender(); };
   CH.onlyread = el => { S.onlyRead = el.checked; rerender(); };
   CH['note-topic'] = el => { const n = LP.db.get(el.dataset.id); const t = LP.db.get(el.value); n.topic = el.value || null; if (t) { n.gebiet = t.gebiet; n.fach = t.fach; } n.status = el.value ? 'zugeordnet' : 'offen'; LP.db.put(n); toast(el.value ? 'Zugeordnet.' : 'Zuordnung entfernt.'); rerender(); };
+  CH.mmsel = el => {
+    const on = el.checked, lvl = el.dataset.lvl;
+    if (lvl === 'g') document.querySelectorAll(`input[data-g="${el.dataset.g}"]`).forEach(x => { x.checked = on; });
+    if (lvl === 's') document.querySelectorAll(`input[data-lvl="c"][data-s="${el.dataset.s}"]`).forEach(x => { x.checked = on; });
+    if (!on && lvl !== 'g') { const g = document.querySelector(`input[data-lvl="g"][data-g="${el.dataset.g}"]`); if (g) g.checked = false; }
+    if (!on && lvl === 'c') { const s = document.querySelector(`input[data-lvl="s"][data-s="${el.dataset.s}"]`); if (s) s.checked = false; }
+  };
   CH.pick = async el => {
     const files = [...el.files].filter(f => /\.md$/i.test(f.name));
     const list = [];

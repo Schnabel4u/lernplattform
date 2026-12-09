@@ -54,9 +54,9 @@ Am eigenen Rechner bleibt die Verbindung dauerhaft bestehen. Uni-Rechner, die be
 
 Die App erzeugt keine eigenen Mindmaps mehr. Deine Mindmaps baust du in der Mindmap-Werkstatt (https://claude.ai/artifact/MpzUnURWj3ZofakcXq1tTN, gespeichert in deinem Claude-Konto).
 
-- Im Themenbaum hat jedes **Gebiet** (z. B. „Grundlagen IPR/IZPR“) und jedes **Kapitel** einen Mindmap-Knopf.
-- **Gefüllt „Mindmap“** = deine Mindmap existiert. **Gestrichelt „+ Mindmap“** = noch keine.
-- „+ Mindmap“ ⇒ „Mindmap in der Werkstatt anlegen“ legt sie dort mit passendem Bereich und Titel an und verknüpft sie. Eine schon vorhandene Werkstatt-Mindmap kannst du über ihre Adresse (`…#m-…`) verknüpfen.
+- Du legst selbst fest, welche Themen eine Mindmap abdeckt: ganzes Gebiet, ganzes Skript oder beliebige einzelne Kapitel (Themenbaum ⇒ „+ Neue Mindmap“ beim Gebiet oder „+“ beim Kapitel). Später änderbar über „Themen ändern“.
+- Im Themenbaum steht bei jedem Kapitel gefüllt der Name der Mindmap(s), die es abdecken; gestrichelt „+“ heißt: noch keine.
+- Beim Anlegen öffnet sich die Werkstatt mit einer leeren Mindmap unter diesem Namen. Eine schon vorhandene Werkstatt-Mindmap kannst du über ihre Adresse (`…#m-…`) verknüpfen.
 - Nach dem Abfragen in der Werkstatt bewertest du dich in der App (Kaum/Lückenhaft/Gut/Sicher); daraus plant sie die nächste Wiederholung und die Prozent-Statistik. Eine Gebiets-Mindmap zählt für alle Kapitel des Gebiets.
 - „Für Mindmap“-Markierungen aus dem Skript stehen auf der Mindmap-Seite als Liste zum Übertragen und Abhaken.
 
