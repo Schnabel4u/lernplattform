@@ -80,7 +80,7 @@ details.gebiet > summary { cursor: pointer; padding: .5rem 0; font-weight: 600; 
 h4 { margin: .8rem 0 .2rem; font-size: .95rem; }
 ul.chapters { list-style: none; padding: 0; margin: 0 0 .4rem; }
 ul.chapters li { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; border-bottom: 1px dashed var(--line); }
-ul.chapters li a:not(.mini) { flex: 1; text-decoration: none; color: var(--text); }
+ul.chapters li a:not(.mini):not(.mmbtn) { flex: 1; text-decoration: none; color: var(--text); }
 .mini { font-size: .75rem; text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 .4rem; }
 .dots { display: inline-flex; gap: 3px; }
 .dots i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--line); display: inline-block; }
@@ -228,3 +228,4 @@ details.werkstatt ol { padding-left: 1.2rem; }
 .btn.mmfull { background: var(--accent); border-color: var(--accent); color: #fff; }
 .gebietmm { margin: .3rem 0 .6rem; display: flex; align-items: center; gap: .6rem; }
 ul.marks li { margin: .3rem 0; }
+ul.chapters li a.mmbtn { flex: 0 0 auto; }
