@@ -215,3 +215,8 @@ mark.hl { color: inherit; border-radius: 3px; padding: 0 1px; cursor: pointer; }
   main { padding: .4rem .7rem 2rem; }
   article.skript { padding: .2rem .8rem .8rem; }
 }
+/* Mindmap-Werkstatt-Verknüpfung und Willkommen auf neuem Gerät */
+details.werkstatt { margin-top: 1rem; }
+details.werkstatt > summary, .hero details > summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+details.werkstatt ol { padding-left: 1.2rem; }
+.hero details { margin-top: 1rem; }

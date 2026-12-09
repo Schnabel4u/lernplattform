@@ -80,11 +80,23 @@
   views.heute = () => {
     const s = settings();
     const days = Math.ceil((new Date(s.examDate + 'T00:00:00') - srs.startOfDay(now())) / srs.DAY);
-    if (!LP.db.count('source')) return `
-      <section class="hero"><h1>Willkommen</h1><p>Noch ist nichts eingelesen. So geht es los:</p>
+    if (!LP.db.count('source')) {
+      // Neues Gerät (z. B. Uni-Rechner): Inhalte liegen in Dropbox, nicht in diesem Browser
+      if (!LP.sync.connected()) return `
+      <section class="hero"><h1>Willkommen</h1>
+      <p>Dieser Browser kennt deine Karten und Skripte noch nicht. Sie liegen in deiner Dropbox und sind mit einem Klick da:</p>
+      <div class="actions"><button class="btn primary big" data-act="sync-connect">Mit Dropbox verbinden und Daten laden</button></div>
+      <p class="muted small">Falls Dropbox nach Mail und Passwort fragt: einmal anmelden, danach geht es von selbst weiter. An fremden Rechnern am Ende über <b>Daten ⇒ Trennen</b> abmelden.</p>
+      <details><summary>Stattdessen Unterlagen vom PC einlesen</summary>
       <ol><li>Unten auf <b>Daten</b> tippen.</li><li>Den Ordner <b>Schwerpunkt-IPR</b> oder <b>Schwerpunkt-Arbeitsrecht</b> auswählen (oder einzelne .md-Dateien).</li>
-      <li>Auf <b>Einlesen</b> tippen. Deine Originale bleiben unverändert, nichts wird hochgeladen.</li></ol>
-      <a class="btn primary" href="#/daten">Zu „Daten“</a></section>`;
+      <li>Auf <b>Einlesen</b> tippen. Deine Originale bleiben unverändert.</li></ol>
+      <a class="btn" href="#/daten">Zu „Daten“</a></details></section>`;
+      const sc = LP.sync.cfg();
+      return `<section class="hero"><h1>Daten werden geladen …</h1>
+      <p>Karten, Skripte und Lernstand kommen gerade aus deiner Dropbox. Das dauert ein paar Sekunden.</p>
+      ${sc.error ? `<p class="warn">Fehler: ${esc(sc.error)}</p>` : ''}
+      <div class="actions"><button class="btn" data-act="sync">Erneut versuchen</button></div></section>`;
+    }
     const due = dueCards().length, nw = newCards().length;
     const mms = mmDue();
     const nextRead = faecher().map(f => ({ f, ch: cache().chapters.find(c => c.fach === f.id && !isRead(c.id)) })).filter(x => x.ch);
@@ -224,6 +236,13 @@
       <div class="actions"><button class="btn" data-act="mm-all">Alles aufdecken</button><button class="btn" data-act="mm-none">Alles verdecken</button>
       <a class="btn" href="#/thema/${id}">Skript</a></div>
       <div id="mmwrap" class="mmwrap"></div>
+      <details class="box werkstatt"><summary>Eigene Mindmap in der Mindmap-Werkstatt</summary>
+        <p>Die Werkstatt ist für deine <b>selbst gebaute</b> Mindmap zu diesem Kapitel (mit Stiften, KI-Check und Abfrage). So passt sie in die Lernkette:</p>
+        <ol><li><b>Gliederung kopieren</b> und in der Werkstatt ein Themenfeld „${esc(t.title)}“ anlegen ⇒ oben auf <b>Text</b> ⇒ einfügen ⇒ <b>Übernehmen</b>. Die Nummern (A., I., 1.) werden als Haupt- und Prüfungspunkte erkannt.</li>
+        <li>Optional <b>Skripttext kopieren</b> und in der Werkstatt unter <b>Mindmap ⇒ Material für die KI</b> einfügen. Dann prüft der KI-Check an deinem Skript.</li>
+        <li>Zum Wiederholen dort <b>Abfragen</b> und hier unten bewerten. Die Lernplattform plant dann die nächste Wiederholung.</li></ol>
+        <div class="actions"><button class="btn" data-act="mm-copy" data-what="gliederung">Gliederung kopieren</button><button class="btn" data-act="mm-copy" data-what="skript">Skripttext kopieren</button>
+        <a class="btn primary" href="${LP.MINDMAP_WERKSTATT}" target="_blank" rel="noopener">Mindmap-Werkstatt öffnen ↗</a></div></details>
       <div id="mmdetail"></div>
       <div class="rate"><p>Wie gut konntest du die Gliederung selbst rekonstruieren?</p>
         <button class="g1" data-act="mm-rate" data-g="1">Kaum<small>${preview[0]}</small></button>
@@ -501,7 +520,8 @@
     h += '</section>';
     h += `<section class="box"><h2>Handy und PC abgleichen</h2>
       ${LP.sync.connected() ? `<p>Verbunden mit deiner Dropbox. Letzter Abgleich: ${sc.last ? new Date(sc.last).toLocaleString('de-DE') : 'noch nie'}${sc.error ? `<br><span class="warn">Fehler: ${esc(sc.error)}</span>` : ''}</p>
-        <div class="actions"><button class="btn primary" data-act="sync">Jetzt abgleichen</button><button class="btn ghost" data-act="sync-off">Trennen</button></div>`
+        <div class="actions"><button class="btn primary" data-act="sync">Jetzt abgleichen</button><button class="btn ghost" data-act="sync-off">Trennen</button></div>
+        <p class="muted small">An einem anderen Rechner (z. B. in der Uni) einfach <a href="${LP.sync.redirectUri()}#/verbinden">${esc(LP.sync.redirectUri())}#/verbinden</a> öffnen: Die App verbindet sich dann sofort mit Dropbox und lädt alles. „Trennen“ meldet nur diesen Browser ab, deine Daten bleiben in Dropbox.</p>`
       : `<p>Der Abgleich läuft über deine eigene Dropbox. Die App bekommt dort nur einen eigenen Ordner <code>Apps/Lernplattform-Schwerpunkt</code> und sieht den Rest deiner Dropbox nicht. Einmal pro Gerät verbinden (PC und Handy).</p>
         <div class="actions"><button class="btn primary" data-act="sync-connect">Mit Dropbox verbinden</button></div>
         ${location.protocol === 'file:' ? '<p class="muted small">Geht nur über die Internetadresse der App, nicht über die lokal geöffnete Datei.</p>' : ''}`}
@@ -576,6 +596,11 @@
     S.mm.selected = id; drawMM();
   };
   A['mm-close'] = () => { S.mm.selected = null; drawMM(); };
+  A['mm-copy'] = async el => {
+    const txt = el.dataset.what === 'skript' ? LP.mindmap.toSource(S.mm.id) : LP.mindmap.toText(S.mm.id);
+    try { await navigator.clipboard.writeText(txt); toast(el.dataset.what === 'skript' ? 'Skripttext kopiert.' : 'Gliederung kopiert. In der Werkstatt unter „Text“ einfügen.'); }
+    catch (e) { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('Kopiert.'); }
+  };
   A['mm-all'] =() => { LP.mindmap.allIds(S.mm.id).forEach(i => S.mm.open.add(i)); drawMM(); };
   A['mm-none'] = () => { S.mm.open.clear(); S.mm.selected = null; drawMM(); };
   A['mm-unsure'] = el => { const s = mmState(S.mm.id) || {}; const u = Object.assign({}, s.unsure || {}); if (u[el.dataset.id]) delete u[el.dataset.id]; else u[el.dataset.id] = true; setSt('mm', S.mm.id, { unsure: u }); drawMM(); };
@@ -747,9 +772,16 @@
   (async function start() {
     try { await LP.db.load(); }
     catch (e) { app.innerHTML = '<p class="pad">Der Browser erlaubt keinen Speicher (privates Fenster?). Bitte normal öffnen.</p>'; return; }
-    try { if (await LP.sync.handleRedirect()) toast('Mit Dropbox verbunden.'); } catch (e) { toast(e.message); }
+    try { if (await LP.sync.handleRedirect()) { toast('Mit Dropbox verbunden. Daten werden geladen …'); if (location.hash === '#/verbinden') location.hash = '#/heute'; } } catch (e) { toast(e.message); }
+    // Direktlink für fremde Rechner: …/lernplattform/#/verbinden
+    if (location.hash === '#/verbinden') {
+      if (!LP.sync.connected()) { try { await LP.sync.connect(LP.sync.cfg().appKey); return; } catch (e) { toast(e.message); } }
+      location.hash = '#/heute';
+    }
+    // Browser bitten, den Speicher nicht automatisch zu leeren
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     route(); syncBadge();
-    if (LP.sync.connected()) runSync().then(r => { if (r && r.changed) rerender(); }).catch(() => {});
+    if (LP.sync.connected()) runSync().then(r => { if (r && r.changed) invalidate(); rerender(); }).catch(() => rerender());
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
   })();
 

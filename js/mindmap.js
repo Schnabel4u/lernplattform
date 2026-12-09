@@ -1,6 +1,7 @@
 /* Mindmap aus der Gliederung eines Skriptkapitels. Im Abdeckmodus sind die Unterpunkte verdeckt:
    erst selbst überlegen, dann antippen und aufdecken. */
 window.LP = window.LP || {};
+LP.MINDMAP_WERKSTATT = 'https://claude.ai/artifact/MpzUnURWj3ZofakcXq1tTN';
 (function (LP) {
   const W = 230, GAPX = 46, GAPY = 12, LINE = 17, PAD = 10, CH = 30;
 
@@ -87,5 +88,21 @@ window.LP = window.LP || {};
 
   function allIds(rootId) { const t = build(rootId); const out = []; (function w(n) { if (n.children.length) out.push(n.t.id); n.children.forEach(w); })(t); return out; }
 
-  LP.mindmap = { render, allIds, build };
+  // Gliederung im Textformat der Mindmap-Werkstatt (zwei Leerzeichen Einrückung pro Ebene)
+  const plain = t => String(t || '').replace(/[*_`#]/g, '').replace(/\s+/g, ' ').trim();
+  function toText(rootId) {
+    const t = build(rootId); if (!t) return '';
+    const lines = [];
+    (function w(n, d) { n.children.forEach(c => { lines.push('  '.repeat(d) + plain(c.t.isMark ? c.t.title.replace(/^◆\s*/, '') : c.t.title)); w(c, d + 1); }); })(t, 0);
+    return lines.join('\n');
+  }
+  // Skripttext des Kapitels (alle Abschnitte mit Überschrift) als Material für den KI-Check
+  function toSource(rootId) {
+    const t = build(rootId); if (!t) return '';
+    const out = [];
+    (function w(n, d) { if (!n.t.isMark) { out.push('#'.repeat(Math.min(d + 1, 6)) + ' ' + n.t.title); if (n.t.text) out.push(n.t.text); } n.children.forEach(c => w(c, d + 1)); })(t, 0);
+    return out.join('\n\n');
+  }
+
+  LP.mindmap = { render, allIds, build, toText, toSource };
 })(window.LP);

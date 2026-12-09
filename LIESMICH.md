@@ -1,7 +1,7 @@
 ---
 titel: Lernplattform Schwerpunkt – Anleitung
 zweck: Was die App kann, wie du sie startest und wie Handy und PC später abgeglichen werden
-stand: 2026-12-01
+stand: 2026-12-09
 ---
 
 # Lernplattform Schwerpunkt (erstes Grundgerüst)
@@ -40,6 +40,20 @@ Wichtig: So gespeichert, liegt der Lernstand nur in diesem Browser auf diesem PC
 - **Handy:** Browser-Menü ⇒ **Zum Startbildschirm hinzufügen**.
 - **Code ändern:** geänderte Dateien in diesem Ordner auf GitHub hochladen; die App lädt die neue Fassung beim nächsten Öffnen.
 
+## An einem fremden Rechner (Uni-PC, Bibliothek)
+
+Skripte, Karten und Lernstand liegen in deiner Dropbox, nicht im Browser. Ein neuer Browser ist deshalb erst leer.
+
+1. **https://schnabel4u.github.io/lernplattform/#/verbinden** öffnen (Lesezeichen lohnt sich).
+2. Bei Dropbox anmelden, falls gefragt. Die App lädt danach alles von selbst.
+3. Am Ende an fremden Rechnern **Daten ⇒ Trennen** (meldet nur diesen Browser ab, deine Daten bleiben in Dropbox) und bei dropbox.com abmelden.
+
+Am eigenen Rechner bleibt die Verbindung dauerhaft bestehen. Uni-Rechner, die beim Abmelden alles löschen, fragen beim nächsten Mal wieder nach Schritt 1.
+
+## Mindmap-Werkstatt (eigene Mindmaps)
+
+In jeder Kapitel-Mindmap gibt es unten „Eigene Mindmap in der Mindmap-Werkstatt“: Gliederung oder Skripttext kopieren, in der Werkstatt (https://claude.ai/artifact/MpzUnURWj3ZofakcXq1tTN) unter **Text** bzw. **Material für die KI** einfügen, dort abfragen und in der Lernplattform bewerten. Die Werkstatt speichert in deinem Claude-Konto und ist damit ebenfalls an jedem Rechner verfügbar.
+
 Ohne Verbindung geht der Abgleich von Hand: **Daten ⇒ Sicherung herunterladen** auf dem einen Gerät, **Sicherung einspielen** auf dem anderen.
 
 ## Technik in einem Satz
@@ -48,7 +62,6 @@ Reines HTML/JavaScript ohne Installation; Speicher im Browser (IndexedDB); Wiede
 
 ## Noch offen
 
-- Abgleich über Dropbox ist eingebaut, aber erst testbar, wenn die App online ist.
 - Offline-Start auf dem Handy erst nach dem Online-Stellen testbar.
 - Karten sind ihrem Deck und Gebiet zugeordnet, noch nicht einzelnen Skriptkapiteln.
 - Gebiete pro Datei lassen sich unter „Daten“ ändern, falls die automatische Zuordnung danebenliegt (z. B. Kurzskript Übungsklausur IPR).
