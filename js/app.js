@@ -57,7 +57,8 @@
   const WERK = LP.MINDMAP_WERKSTATT;
   const mmOpenUrl = mapId => WERK + '#m-' + mapId;
   function mmMapId(key) { let h = 5381; for (const ch of key) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return 'lp' + h.toString(36) + key.length.toString(36); }
-  const mmNewUrl = T => WERK + '#n-' + mmMapId(T.key) + '?b=' + encodeURIComponent(T.bereich) + '&t=' + encodeURIComponent(T.title);
+  const hex = str => [...new TextEncoder().encode(str)].map(b => b.toString(16).padStart(2, '0')).join('');
+  const mmNewUrl = T => WERK + '#n-' + mmMapId(T.key) + '-' + hex(T.bereich + '\n' + T.title);
   function setLink(key, mapId) {
     const T = mmTarget(key); if (!T) return;
     LP.db.put({ id: 'mm:' + key, kind: 'mmlink', key, mapId, title: T.title, fach: T.fach, gebiet: T.gebiet, createdAt: now() });
@@ -623,7 +624,7 @@
   A['mm-rate'] = el => {
     const key = el.dataset.key, g = +el.dataset.g, s = mmState(key) || {};
     const n = srs.next(s, g, 'mm'); n.lastGrade = g;
-    setSt('mm', key, n); log('mm', key.startsWith('G:') ? key : key, g, key.startsWith('G:') ? { fach: LP.gebietFach(key.slice(2)), gebiet: key.slice(2) } : undefined);
+    setSt('mm', key, n); log('mm', key, g, key.startsWith('G:') ? { fach: LP.gebietFach(key.slice(2)), gebiet: key.slice(2) } : undefined);
     toast('Nächste Mindmap-Wiederholung ' + srs.label(n.interval) + '.');
     location.hash = '#/heute';
   };
