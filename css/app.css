@@ -235,3 +235,4 @@ ul.chapters li a.mmbtn { flex: 0 0 auto; }
 .mmpick label.chk { cursor: pointer; }
 .mmpick input[type=checkbox] { width: 1.05rem; height: 1.05rem; vertical-align: -2px; }
 #mmtitle { width: 100%; max-width: 30rem; }
+.mmpick ul.mmchs { list-style: none; padding-left: 0; }
