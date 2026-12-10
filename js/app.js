@@ -51,26 +51,14 @@
 
   // ---------- Lernlogik
   const isRead = chId => !!(st('read', chId) || {}).readAt;
-  const mmState = key => st('mm', key);
-  // Eigene Mindmaps: Datensatz kind 'mmlink' (id 'mm:<key>') mit mapId (Werkstatt), title, chapters (Kapitel-IDs)
-  // und gebiete (ganze Gebiete, auch künftige Kapitel). Ältere Schlüssel 'G:<gebiet>' gelten für das ganze Gebiet.
-  const mmLink = key => LP.db.get('mm:' + key);
-  const allLinks = () => LP.db.all('mmlink').filter(l => inFach(l));
-  const WERK = LP.MINDMAP_WERKSTATT;
-  const mmOpenUrl = mapId => WERK + '#m-' + mapId;
-  const hex = str => [...new TextEncoder().encode(str)].map(b => b.toString(16).padStart(2, '0')).join('');
-  const mmNewUrl = l => WERK + '#n-' + l.mapId + '-' + hex('Schwerpunkt ' + ((LP.fach(l.fach) || {}).name || '') + '\n' + l.title);
-  const linkGebiete = l => (l.gebiete || []).concat(String(l.key).startsWith('G:') ? [l.key.slice(2)] : []);
-  function linkChapters(l) { const gs = linkGebiete(l); return [...new Set((l.chapters || []).concat(cache().chapters.filter(ch => gs.includes(ch.gebiet)).map(ch => ch.id)))]; }
-  const mmsOf = chId => LP.db.all('mmlink').filter(l => linkChapters(l).includes(chId));
-  const gradeF = s => !s || !s.lastGrade ? 0 : s.lastGrade >= 3 ? 1 : s.lastGrade === 2 ? 0.5 : 0;
+  const mmState = chId => st('mm', chId);
   function cardDue(c, end) { const s = st('card', c.id); return s && s.reps !== undefined && s.last && !s.suspended && s.due <= end; }
   function cardNew(c) { const s = st('card', c.id); return !s || (!s.last && !s.suspended); }
   function newToday() { const a = srs.startOfDay(now()); return LP.db.all('log').filter(l => l.type === 'card' && l.neu && l.t >= a).length; }
   function cardPool(scope) { return cache().cards.filter(c => (scope && scope !== 'alle') ? c.source === scope : inFach(c)); }
   function dueCards(scope) { const e = srs.endOfDay(now()); return cardPool(scope).filter(c => cardDue(c, e)).sort((a, b) => st('card', a.id).due - st('card', b.id).due); }
   function newCards(scope) { const left = Math.max(0, settings().newPerDay - newToday()); return cardPool(scope).filter(cardNew).slice(0, left); }
-  function mmDue() { const e = srs.endOfDay(now()); return allLinks().filter(l => { const s = mmState(l.key); return s && s.due <= e; }); }
+  function mmDue() { const e = srs.endOfDay(now()); return cache().chapters.filter(ch => inFach(ch)).filter(ch => { const s = mmState(ch.id); return s && s.due <= e; }); }
   const readGebiete = () => new Set(cache().chapters.filter(c => isRead(c.id)).map(c => c.gebiet));
   function caseList(gebiet, onlyRead) {
     const rg = onlyRead ? readGebiete() : null;
@@ -92,23 +80,17 @@
   views.heute = () => {
     const s = settings();
     const days = Math.ceil((new Date(s.examDate + 'T00:00:00') - srs.startOfDay(now())) / srs.DAY);
-    if (!LP.db.count('source')) {
-      // Neues Gerät (z. B. Uni-Rechner): Inhalte liegen in Dropbox, nicht in diesem Browser
-      if (!LP.sync.connected()) return `
+    if (!LP.db.count('source') && LP.sync.connected()) return `<section class="hero"><h1>Lade deine Daten aus Dropbox …</h1>
+      <p>Das dauert beim ersten Mal ein paar Sekunden.</p><p class="muted small">Passiert nichts? <button class="btn small" data-act="sync">Jetzt abgleichen</button></p></section>`;
+    if (!LP.db.count('source') && !LP.sync.connected()) return `
       <section class="hero"><h1>Willkommen</h1>
-      <p>Dieser Browser kennt deine Karten und Skripte noch nicht. Sie liegen in deiner Dropbox und sind mit einem Klick da:</p>
-      <div class="actions"><button class="btn primary big" data-act="sync-connect">Mit Dropbox verbinden und Daten laden</button></div>
-      <p class="muted small">Falls Dropbox nach Mail und Passwort fragt: einmal anmelden, danach geht es von selbst weiter. An fremden Rechnern am Ende über <b>Daten ⇒ Trennen</b> abmelden.</p>
-      <details><summary>Stattdessen Unterlagen vom PC einlesen</summary>
+      <p><b>Neues Gerät oder fremder Rechner (z. B. Uni)?</b> Deine Skripte, Karten, Fälle und dein Lernstand liegen in deiner Dropbox. Einmal verbinden, dann ist alles da:</p>
+      <p><button class="btn primary" data-act="sync-connect">Mit Dropbox verbinden</button></p>
+      <p class="muted small">Am fremden Rechner danach unter „Daten“ auf „Fremder Rechner: abmelden und hier löschen“ tippen.</p></section>
+      <section class="hero"><h2>Erstes Einrichten (nur einmal, am eigenen PC)</h2><p>So liest du deine Unterlagen ein:</p>
       <ol><li>Unten auf <b>Daten</b> tippen.</li><li>Den Ordner <b>Schwerpunkt-IPR</b> oder <b>Schwerpunkt-Arbeitsrecht</b> auswählen (oder einzelne .md-Dateien).</li>
-      <li>Auf <b>Einlesen</b> tippen. Deine Originale bleiben unverändert.</li></ol>
-      <a class="btn" href="#/daten">Zu „Daten“</a></details></section>`;
-      const sc = LP.sync.cfg();
-      return `<section class="hero"><h1>Daten werden geladen …</h1>
-      <p>Karten, Skripte und Lernstand kommen gerade aus deiner Dropbox. Das dauert ein paar Sekunden.</p>
-      ${sc.error ? `<p class="warn">Fehler: ${esc(sc.error)}</p>` : ''}
-      <div class="actions"><button class="btn" data-act="sync">Erneut versuchen</button></div></section>`;
-    }
+      <li>Auf <b>Einlesen</b> tippen. Deine Originale bleiben unverändert, nichts wird hochgeladen.</li></ol>
+      <a class="btn primary" href="#/daten">Zu „Daten“</a></section>`;
     const due = dueCards().length, nw = newCards().length;
     const mms = mmDue();
     const nextRead = faecher().map(f => ({ f, ch: cache().chapters.find(c => c.fach === f.id && !isRead(c.id)) })).filter(x => x.ch);
@@ -121,7 +103,7 @@
           ${nextRead.length ? nextRead.map(x => `<p><span class="tag">${esc(x.f.name)}</span> <a href="#/thema/${x.ch.id}">${esc(x.ch.title)}</a></p>`).join('') : '<p class="muted">Alles einmal gelesen.</p>'}
         </article>
         <article class="tile"><h3>2 · Mindmaps wiederholen</h3>
-          ${mms.length ? '<ul class="plain">' + mms.slice(0, 6).map(l => `<li><a href="#/mindmap/${l.key}">${esc(l.title)}</a></li>`).join('') + '</ul>' + (mms.length > 6 ? `<p class="muted">… und ${mms.length - 6} weitere</p>` : '') : `<p class="muted">Heute keine fällig.${allLinks().length ? '' : ' Leg im Themenbaum mit „+ Mindmap“ deine erste eigene Mindmap an, an einem Kapitel oder am ganzen Gebiet.'}</p>`}
+          ${mms.length ? '<ul class="plain">' + mms.slice(0, 6).map(c => `<li><a href="#/mindmap/${c.id}">${esc(c.title)}</a></li>`).join('') + '</ul>' + (mms.length > 6 ? `<p class="muted">… und ${mms.length - 6} weitere</p>` : '') : '<p class="muted">Heute keine fällig. Mindmaps werden fällig, sobald du ein Kapitel als gelesen markierst.</p>'}
         </article>
         <article class="tile"><h3>3 · Fall lösen</h3>
           ${fall ? `<p>Ein Fall aus den Gebieten, die du schon gelesen hast.</p><a class="btn" href="#/fall/${fall.id}">Fall ziehen</a>` : '<p class="muted">Fälle erscheinen hier, sobald du ein Kapitel gelesen und eine Fallsammlung eingelesen hast.</p><a href="#/faelle">Alle Fälle</a>'}
@@ -139,21 +121,24 @@
   function gebietSummary(g) {
     const c = cache();
     const chs = c.chapters.filter(x => x.gebiet === g.id);
-    const read = chs.filter(x => isRead(x.id)).length;
-    const chIdSet = new Set(chs.map(x => x.id));
-    const links = LP.db.all('mmlink').filter(l => linkChapters(l).some(id => chIdSet.has(id))), mm = links.filter(l => (mmState(l.key) || {}).reps > 0).length;
+    const read = chs.filter(x => isRead(x.id)).length, mm = chs.filter(x => (mmState(x.id) || {}).reps > 0).length;
     const cases = c.cases.filter(x => x.gebiet === g.id), cs = cases.filter(x => st('case', x.id)).length;
     const cards = c.cards.filter(x => x.gebiet === g.id), cl = cards.filter(x => (st('card', x.id) || {}).last).length;
-    const cover = new Map(); links.forEach(l => { const f = gradeF(mmState(l.key)); linkChapters(l).forEach(id => cover.set(id, Math.max(cover.get(id) || 0, f))); });
-    let mmKnown = 0; chs.forEach(ch => { mmKnown += cover.get(ch.id) || 0; });
-    const mmTotal = chs.length;
+    // Mindmap beherrscht: Gliederungspunkte aus Mindmaps, die mit „Gut“/„Sicher“ wiederholt wurden (halb bei „Lückenhaft“), ohne ⚑-Punkte
+    let mmTotal = 0, mmKnown = 0;
+    chs.forEach(ch => {
+      const ids = []; (function w(t) { ids.push(t.id); (c.kids.get(t.id) || []).forEach(w); })(ch);
+      const s = mmState(ch.id) || {}, unsure = Object.keys(s.unsure || {}).filter(id => ids.includes(id)).length;
+      const f = !s.reps && !s.lastGrade ? 0 : s.lastGrade >= 3 ? 1 : s.lastGrade === 2 ? 0.5 : 0;
+      mmTotal += ids.length; mmKnown += f * (ids.length - unsure);
+    });
     const grades = [0, 0, 0, 0]; cases.forEach(x => { const s = st('case', x.id); if (s && s.lastGrade) grades[s.lastGrade]++; });
-    return { chs: chs.length, read, mm, nLinks: links.length, cases: cases.length, cs, cards: cards.length, cl, mmPct: pct(mmKnown, mmTotal), caseGrades: grades };
+    return { chs: chs.length, read, mm, cases: cases.length, cs, cards: cards.length, cl, mmPct: pct(mmKnown, mmTotal), caseGrades: grades };
   }
   function chain(s) {
     return `<div class="chain">
       <span title="Skript gelesen">Skript ${s.read}/${s.chs}</span>
-      <span title="Anteil der Kapitel, die in deinen Mindmaps sitzen (Gut/Sicher voll, Lückenhaft halb)">Mindmap ${s.mmPct} %</span>
+      <span title="Anteil der Gliederungspunkte, die in den Mindmaps sitzen">Mindmap ${s.mmPct} %</span>
       <span title="Fälle bearbeitet">Fälle ${s.cs}/${s.cases}</span>
       <span title="Karten gelernt">Karten ${s.cl}/${s.cards}</span></div>`;
   }
@@ -170,19 +155,18 @@
         const nCases = c.cases.filter(x => x.gebiet === g.id).length;
         const sum = gebietSummary(g);
         const openKey = 'lp.open.' + g.id;
-        h += `<details class="gebiet" data-key="${openKey}" ${localStorage.getItem(openKey) === '0' ? '' : 'open'}><summary><span>${esc(g.name)}</span>${chain(sum)}</summary>
-          <p class="gebietmm"><span class="small muted">Mindmaps:</span> ${LP.db.all('mmlink').filter(l => linkChapters(l).some(id => (LP.db.get(id) || {}).gebiet === g.id)).map(mmChip).join(' ')} ${mmPlus(f.id, 'G:' + g.id, '+ Neue Mindmap')}</p>`;
+        h += `<details class="gebiet" data-key="${openKey}" ${localStorage.getItem(openKey) === '0' ? '' : 'open'}><summary><span>${esc(g.name)}</span>${chain(sum)}</summary>`;
         if (!sk.length) h += '<p class="muted">Noch kein Skript eingelesen.</p>';
         for (const s of sk) {
           const root = c.topics.find(t => t.source === s.id && t.parent === null);
           const chs = c.chapters.filter(t => t.source === s.id);
           h += `<h4><a href="#/thema/${root ? root.id : ''}">${esc(s.name)}</a></h4><ul class="chapters">`;
           for (const ch of chs) {
-            const r = isRead(ch.id), ms = mmsOf(ch.id), m = ms.length ? ms.map(x => mmState(x.key) || {}).sort((a, b) => (a.due || 0) - (b.due || 0))[0] : null;
+            const r = isRead(ch.id), m = mmState(ch.id);
             const mmDueNow = m && m.due <= srs.endOfDay(now());
-            h += `<li><span class="dots"><i class="${r ? 'on' : ''}" title="gelesen"></i><i class="${m && m.reps ? 'on' : ''} ${mmDueNow ? 'due' : ''}" title="Mindmap wiederholt"></i></span>
+            h += `<li><span class="dots"><i class="${r ? 'on' : ''}" title="gelesen"></i><i class="${m && m.reps ? 'on' : ''} ${mmDueNow ? 'due' : ''}" title="Mindmap"></i></span>
               <a href="#/thema/${ch.id}">${esc(ch.title)}</a>
-              ${ms.length ? ms.map(mmChip).join(' ') : mmPlus(f.id, ch.id, '+')}</li>`;
+              <a class="mini" href="#/mindmap/${ch.id}" title="Mindmap">Mindmap</a></li>`;
           }
           h += '</ul>';
         }
@@ -223,7 +207,7 @@
     return `${crumbs(t)}<h1>${LP.mdInline(t.title)}</h1>
       <div class="actions">
         ${ch ? `<button class="btn ${r ? '' : 'primary'}" data-act="read" data-id="${ch.id}">${r ? '✓ Gelesen' : 'Als gelesen markieren'}</button>
-        ${mmsOf(ch.id).map(l => `<a class="btn mmfull" href="#/mindmap/${l.key}">Mindmap: ${esc(short(l.title, 30))}</a>`).join('') || `<a class="btn" href="#/mmwahl/neu/${ch.fach}/${ch.id}">+ Mindmap</a>`}` : ''}
+        <a class="btn" href="#/mindmap/${ch.id}">Mindmap${ch.id !== id ? ' zum Kapitel' : ''}</a>` : ''}
         <button class="btn" data-act="notiz-hier" data-id="${id}">Notiz hinzufügen</button>
       </div>
       ${ch && ch.id !== id ? `<p class="muted">Teil des Kapitels <a href="#/thema/${ch.id}">${esc(ch.title)}</a>.</p>` : ''}
@@ -234,79 +218,40 @@
       <article class="skript">${body || '<p class="muted">Kein Text unter dieser Überschrift.</p>'}</article>`;
   };
 
-  // ---------- Mindmaps (nur eigene aus der Mindmap-Werkstatt)
-  const short = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
-  const mmChip = l => `<a class="mmbtn on" href="#/mindmap/${l.key}" title="Deine Mindmap: ${esc(l.title)}">◉ ${esc(short(l.title, 28))}</a>`;
-  const mmPlus = (fach, pre, label) => `<a class="mmbtn" href="#/mmwahl/neu/${fach}/${pre}" title="Neue Mindmap anlegen">${label || '+ Mindmap'}</a>`;
-
-  // Auswahl, für welche Kapitel eine Mindmap gilt (neu oder ändern)
-  views.mmwahl = arg => {
-    const [mode, a1, a2] = arg.split('/');
-    const l = mode === 'edit' ? mmLink(a1) : null;
-    const fach = l ? l.fach : a1, f = LP.fach(fach); if (!f) return '<p>Fach nicht gefunden.</p>';
-    const c = cache();
-    let pre = new Set(), preG = new Set(), title = '';
-    if (l) { (l.chapters || []).forEach(x => pre.add(x)); linkGebiete(l).forEach(x => preG.add(x)); title = l.title; }
-    else if (a2 && a2.startsWith('G:')) { preG.add(a2.slice(2)); title = (LP.gebiet(a2.slice(2)) || {}).name || ''; }
-    else if (a2) { const t = LP.db.get(a2); if (t) { pre.add(a2); title = t.title.replace(/[*_`]/g, ''); } }
-    const openG = new Set([...preG, ...[...pre].map(id => (LP.db.get(id) || {}).gebiet)]);
-    let h = `<nav class="crumbs"><a href="#/themen">${esc(f.name)}</a> › Mindmap</nav><h1>${l ? 'Mindmap: Themen ändern' : 'Neue Mindmap'}</h1>
-      <p class="muted">Leg selbst fest, welche Themen diese Mindmap abdeckt: ein ganzes Gebiet, ein ganzes Skript oder beliebige einzelne Kapitel, auch aus verschiedenen Skripten.</p>
-      <div class="form"><label>Name der Mindmap <input type="text" id="mmtitle" value="${esc(title)}" placeholder="z. B. Allgemeiner Teil IPR"></label></div>
-      <div class="mmpick">`;
-    for (const g of f.gebiete) {
-      const sk = c.srcs.filter(s => s.gebiet === g.id && s.art === 'skript');
-      h += `<details class="gebiet" ${openG.has(g.id) ? 'open' : ''}><summary><label class="chk"><input type="checkbox" data-change="mmsel" data-lvl="g" data-g="${g.id}" ${preG.has(g.id) ? 'checked' : ''}> <b>${esc(g.name)}</b> <span class="muted small">(ganzes Gebiet, auch später eingelesene Kapitel)</span></label></summary>`;
-      for (const s of sk) {
-        const chs = c.chapters.filter(t => t.source === s.id);
-        h += `<div class="mmsk"><label class="chk"><input type="checkbox" data-change="mmsel" data-lvl="s" data-s="${s.id}" data-g="${g.id}" ${chs.length && chs.every(x => pre.has(x.id) || preG.has(g.id)) ? 'checked' : ''}> <b>${esc(s.name)}</b> <span class="muted small">(ganzes Skript)</span></label><ul class="plain mmchs">`;
-        for (const ch of chs) {
-          const other = mmsOf(ch.id).filter(x => !l || x.key !== l.key);
-          h += `<li><label class="chk"><input type="checkbox" name="mmch" value="${ch.id}" data-change="mmsel" data-lvl="c" data-s="${s.id}" data-g="${g.id}" ${pre.has(ch.id) || preG.has(g.id) ? 'checked' : ''}> ${esc(ch.title)}</label>${other.length ? ` <span class="small muted">schon in: ${other.map(x => esc(short(x.title, 24))).join(', ')}</span>` : ''}</li>`;
-        }
-        h += '</ul></div>';
-      }
-      h += '</details>';
-    }
-    h += `</div>${l ? '' : `<details class="box"><summary>Schon in der Werkstatt angelegt? Adresse einfügen statt neu anlegen</summary>
-        <p class="small">In der Werkstatt die Mindmap öffnen und die Adresse aus der Adresszeile kopieren (endet auf <code>#m-…</code>).</p>
-        <input type="url" id="mmlinkurl" placeholder="https://claude.ai/artifact/…#m-…"></details>`}
-      <div class="actions"><button class="btn primary" data-act="mm-save" data-fach="${fach}" ${l ? `data-key="${l.key}"` : ''}>${l ? 'Speichern' : 'Anlegen und in der Werkstatt öffnen ↗'}</button>
-      <a class="btn ghost" href="${l ? '#/mindmap/' + l.key : '#/themen'}">Abbrechen</a></div>`;
-    return h;
-  };
-
-  views.mindmap = key => {
-    const l = mmLink(key);
-    if (!l) return '<h1>Mindmap</h1><p>Diese Mindmap gibt es nicht (mehr). <a href="#/themen">Zum Themenbaum</a></p>';
-    const c = cache(), s = mmState(key) || {};
-    const chIds = linkChapters(l), chSet = new Set(chIds), gs = linkGebiete(l);
-    const f = LP.fach(l.fach) || { gebiete: [] };
-    let scope = '';
-    for (const g of f.gebiete) {
-      if (gs.includes(g.id)) { scope += `<li><b>${esc(g.name)}</b> (ganzes Gebiet)</li>`; continue; }
-      const chs = c.chapters.filter(ch => ch.gebiet === g.id && chSet.has(ch.id));
-      if (chs.length) scope += `<li><b>${esc(g.name)}</b>: ${chs.map(ch => `<a href="#/thema/${ch.id}">${esc(ch.title)}</a>`).join(' · ')}</li>`;
-    }
-    const marks = LP.db.all('mark').filter(m => m.type === 'mindmap' && !m.done && chSet.has(c.chapterOf.get(m.topic)));
-    const markList = marks.length ? `<section class="box"><h2>◆ Für die Mindmap markiert (${marks.length})</h2><p class="muted small">Diese Stellen hast du im Skript markiert. Übertrag sie in deine Mindmap und hak sie hier ab.</p>
-      <ul class="plain marks">${marks.map(m => `<li><button class="btn small ghost" data-act="mm-markdone" data-id="${m.id}" title="Übertragen">✓</button> ${esc(short(m.text, 220))} <a class="small" href="#/thema/${m.topic}">Stelle</a></li>`).join('')}</ul></section>` : '';
+  // Mindmap
+  views.mindmap = (id) => {
+    const t = LP.db.get(id);
+    if (!t) return '<p>Kapitel nicht gefunden.</p>';
+    if (!S.mm || S.mm.id !== id) S.mm = { id, open: new Set(), selected: null };
+    const s = mmState(id) || {};
     const preview = [1, 2, 3, 4].map(g => srs.label(srs.next(s, g, 'mm').interval));
-    const due = s.due && s.due <= srs.endOfDay(now());
-    return `<nav class="crumbs"><a href="#/themen">${esc(f.name || '')}</a> › Mindmap</nav><h1>Mindmap: ${esc(l.title)}</h1>
-      <section class="box"><h2>Deckt ab</h2><ul class="plain">${scope || '<li class="muted">Noch keine Themen gewählt.</li>'}</ul>
-      <a class="btn small" href="#/mmwahl/edit/${key}">Themen ändern</a></section>
-      <p class="muted">${due ? '<b>Heute zur Wiederholung fällig.</b> ' : s.due ? `Nächste Wiederholung: ${fmtDate(s.due)}. ` : ''}Öffne deine Mindmap, frag sie dort ab („Abfragen“) und bewerte dich danach hier. Daraus plant die App die nächste Wiederholung.</p>
-      <div class="actions"><a class="btn primary big" href="${mmOpenUrl(l.mapId)}" target="_blank" rel="noopener">Mindmap öffnen ↗</a>
-      <button class="btn" data-act="mm-copy" data-key="${key}">Skripttext für den KI-Check kopieren</button></div>
-      <div class="rate"><p>Wie gut konntest du die Mindmap aus dem Kopf nachbauen?</p>
-        <button class="g1" data-act="mm-rate" data-key="${key}" data-g="1">Kaum<small>${preview[0]}</small></button>
-        <button class="g2" data-act="mm-rate" data-key="${key}" data-g="2">Lückenhaft<small>${preview[1]}</small></button>
-        <button class="g3" data-act="mm-rate" data-key="${key}" data-g="3">Gut<small>${preview[2]}</small></button>
-        <button class="g4" data-act="mm-rate" data-key="${key}" data-g="4">Sicher<small>${preview[3]}</small></button></div>
-      ${markList}
-      <p class="muted small">Verknüpft mit der Werkstatt-Mindmap <code>${esc(l.mapId)}</code>. <a href="#" data-act="mm-unlink" data-key="${key}">Aus der App entfernen</a> (löscht nichts in der Werkstatt).</p>`;
+    return `${crumbs(t)}<h1>Mindmap: ${esc(t.title)}</h1>
+      <p class="muted">Überleg zuerst selbst, welche Punkte unter einer Überschrift kommen. Dann tippen und aufdecken. Wackelige Punkte mit ⚑ markieren.</p>
+      <div class="actions"><button class="btn" data-act="mm-all">Alles aufdecken</button><button class="btn" data-act="mm-none">Alles verdecken</button>
+      <a class="btn" href="#/thema/${id}">Skript</a></div>
+      <div id="mmwrap" class="mmwrap"></div>
+      <div id="mmdetail"></div>
+      <div class="rate"><p>Wie gut konntest du die Gliederung selbst rekonstruieren?</p>
+        <button class="g1" data-act="mm-rate" data-g="1">Kaum<small>${preview[0]}</small></button>
+        <button class="g2" data-act="mm-rate" data-g="2">Lückenhaft<small>${preview[1]}</small></button>
+        <button class="g3" data-act="mm-rate" data-g="3">Gut<small>${preview[2]}</small></button>
+        <button class="g4" data-act="mm-rate" data-g="4">Sicher<small>${preview[3]}</small></button></div>`;
   };
+  function drawMM() {
+    const w = $('#mmwrap'); if (!w || !S.mm) return;
+    const s = mmState(S.mm.id) || {};
+    LP.mindmap.render(w, S.mm.id, { open: S.mm.open.size ? S.mm.open : new Set(), unsure: s.unsure || {}, selected: S.mm.selected });
+    const d = $('#mmdetail');
+    const n = S.mm.selected && LP.db.get(S.mm.selected);
+    if (!n) { d.innerHTML = ''; return; }
+    const un = (s.unsure || {})[n.id];
+    const isMark = n.kind === 'mark';
+    const txt = isMark ? (n.note || '') : (n.text || '');
+    d.innerHTML = `<div class="sheet"><button class="close" data-act="mm-close" aria-label="Schließen">×</button><h3>${isMark ? '◆ ' + esc(n.text) : LP.mdInline(n.title)}</h3>
+      <div class="actions"><button class="btn ${un ? 'warnbtn' : ''}" data-act="mm-unsure" data-id="${n.id}">${un ? '⚑ Unsicher (aufheben)' : '⚑ Als unsicher markieren'}</button>
+      <a class="btn" href="#/thema/${isMark ? n.topic : n.id}">Im Skript lesen</a></div>
+      ${txt ? `<div class="excerpt">${md(txt.length > 900 ? txt.slice(0, 900) + ' …' : txt)}</div>` : ''}</div>`;
+  }
 
   // Fälle
   views.faelle = () => {
@@ -531,7 +476,7 @@
         const cg = s.caseGrades;
         h += `<tr><td>${esc(g.name)}</td>
           <td>${bar(s.read, s.chs)}<small>${s.read}/${s.chs}</small></td>
-          <td>${bar(s.mmPct, 100, 'mm')}<small>${s.mmPct} % beherrscht · ${s.nLinks} Mindmap${s.nLinks === 1 ? '' : 's'}, ${s.mm} wiederholt</small></td>
+          <td>${bar(s.mmPct, 100, 'mm')}<small>${s.mmPct} % beherrscht · ${s.mm}/${s.chs} wiederholt</small></td>
           <td>${bar(s.cs, s.cases, 'case')}<small>${s.cs}/${s.cases} bearbeitet: ${cg[3]} gelöst, ${cg[2]} teilweise, ${cg[1]} nicht</small></td>
           <td>${bar(s.cl, s.cards, 'card')}<small>${s.cl}/${s.cards}</small></td>
           <td><div class="boxes">${[1, 2, 3, 4, 5].map(b => `<span title="Kasten ${b}: ${boxes[b]}" style="flex:${boxes[b] || 0.0001}" class="b${b}"></span>`).join('')}</div><small>${boxes.slice(1).join(' · ')}</small></td></tr>`;
@@ -562,8 +507,8 @@
     h += '</section>';
     h += `<section class="box"><h2>Handy und PC abgleichen</h2>
       ${LP.sync.connected() ? `<p>Verbunden mit deiner Dropbox. Letzter Abgleich: ${sc.last ? new Date(sc.last).toLocaleString('de-DE') : 'noch nie'}${sc.error ? `<br><span class="warn">Fehler: ${esc(sc.error)}</span>` : ''}</p>
-        <div class="actions"><button class="btn primary" data-act="sync">Jetzt abgleichen</button><button class="btn ghost" data-act="sync-off">Trennen</button></div>
-        <p class="muted small">An einem anderen Rechner (z. B. in der Uni) einfach <a href="${LP.sync.redirectUri()}#/verbinden">${esc(LP.sync.redirectUri())}#/verbinden</a> öffnen: Die App verbindet sich dann sofort mit Dropbox und lädt alles. „Trennen“ meldet nur diesen Browser ab, deine Daten bleiben in Dropbox.</p>`
+        <div class="actions"><button class="btn primary" data-act="sync">Jetzt abgleichen</button><button class="btn ghost" data-act="sync-off">Trennen</button>
+        <button class="btn ghost" data-act="leave">Fremder Rechner: abmelden und hier löschen</button></div>`
       : `<p>Der Abgleich läuft über deine eigene Dropbox. Die App bekommt dort nur einen eigenen Ordner <code>Apps/Lernplattform-Schwerpunkt</code> und sieht den Rest deiner Dropbox nicht. Einmal pro Gerät verbinden (PC und Handy).</p>
         <div class="actions"><button class="btn primary" data-act="sync-connect">Mit Dropbox verbinden</button></div>
         ${location.protocol === 'file:' ? '<p class="muted small">Geht nur über die Internetadresse der App, nicht über die lokal geöffnete Datei.</p>' : ''}`}
@@ -594,9 +539,10 @@
     const name = views[parts[0]] ? parts[0] : 'heute';
     const arg = parts.slice(1).join('/');
     document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === name ||
-      (name === 'thema' || name === 'mindmap' || name === 'mmwahl') && a.dataset.nav === 'themen' || (name === 'markierungen' && a.dataset.nav === 'inbox') || ((name === 'suche' || name === 'stichwort') && a.dataset.nav === 'themen') || (name === 'fall' && a.dataset.nav === 'faelle') || ((name === 'deck' || name === 'lernen') && a.dataset.nav === 'karten')));
+      (name === 'thema' || name === 'mindmap') && a.dataset.nav === 'themen' || (name === 'markierungen' && a.dataset.nav === 'inbox') || ((name === 'suche' || name === 'stichwort') && a.dataset.nav === 'themen') || (name === 'fall' && a.dataset.nav === 'faelle') || ((name === 'deck' || name === 'lernen') && a.dataset.nav === 'karten')));
     document.querySelectorAll('[data-fach]').forEach(b => b.classList.toggle('on', b.dataset.fach === LP.ui.fach));
     app.innerHTML = views[name](arg);
+    if (name === 'mindmap') drawMM();
     if (name === 'thema' && LP.marks) LP.marks.apply();
     if (name === 'thema' && S.jumpTo) { const el = document.getElementById('h-' + S.jumpTo); S.jumpTo = null; if (el) { setTimeout(() => el.scrollIntoView(), 50); route.keepScroll = true; } }
     (LP.app.after || []).forEach(f => f(name, arg));
@@ -614,7 +560,8 @@
     else {
       setSt('read', id, { readAt: now() });
       log('read', id, 0);
-      toast('Gelesen. Nächster Schritt: deine eigene Mindmap dazu (am Kapitel oder am ganzen Gebiet).');
+      if (!mmState(id)) setSt('mm', id, { due: srs.startOfDay(now()) + srs.DAY, reps: 0, ease: 2.5, interval: 0 });
+      toast('Gelesen. Die Mindmap zu diesem Kapitel ist ab morgen fällig.');
     }
     rerender();
   };
@@ -629,40 +576,22 @@
     LP.db.put({ id: 'N:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: 'note', text, fach: t.fach, gebiet: t.gebiet, topic: t.id, status: 'zugeordnet', createdAt: now() });
     toast('Notiz gespeichert.'); rerender();
   };
-  A['mm-save'] = el => {
-    const fach = el.dataset.fach, title = ($('#mmtitle').value || '').trim();
-    const gebiete = [...document.querySelectorAll('input[data-lvl="g"]:checked')].map(x => x.dataset.g);
-    const chapters = [...document.querySelectorAll('input[name="mmch"]:checked')].map(x => x.value).filter(id => !gebiete.includes((LP.db.get(id) || {}).gebiet));
-    if (!title) { toast('Bitte einen Namen eingeben.'); return; }
-    if (!gebiete.length && !chapters.length) { toast('Bitte mindestens ein Thema auswählen.'); return; }
-    const first = gebiete[0] || (LP.db.get(chapters[0]) || {}).gebiet;
-    const old = el.dataset.key && mmLink(el.dataset.key);
-    if (old) { LP.db.put(Object.assign({}, old, { title, gebiete, chapters, gebiet: first })); invalidate(); location.hash = '#/mindmap/' + old.key; return; }
-    const urlv = (($('#mmlinkurl') || {}).value || '').trim(), m = urlv.match(/#m-([a-z0-9]+)/);
-    if (urlv && !m) { toast('Das ist keine Werkstatt-Adresse mit #m-… am Ende.'); return; }
-    const key = 'X' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-    const rec = { id: 'mm:' + key, kind: 'mmlink', key, mapId: m ? m[1] : 'lp' + key.toLowerCase(), title, fach, gebiet: first, gebiete, chapters, createdAt: now() };
-    LP.db.put(rec);
-    setSt('mm', key, { due: srs.startOfDay(now()) + srs.DAY, reps: 0, ease: 2.5, interval: 0 });
-    if (!m) window.open(mmNewUrl(rec), '_blank', 'noopener');
-    toast(m ? 'Mindmap verknüpft.' : 'Mindmap angelegt. Die Werkstatt öffnet sich in einem neuen Tab.');
-    location.hash = '#/mindmap/' + key;
+  A['mm-node'] = el => {
+    const id = el.dataset.id;
+    const hasKids = (cache().kids.get(id) || []).length || LP.db.all('mark').some(m => m.topic === id && m.type === 'mindmap' && !m.done);
+    if (hasKids) { if (S.mm.open.has(id) && S.mm.selected === id) S.mm.open.delete(id); else S.mm.open.add(id); }
+    S.mm.selected = id; drawMM();
   };
-  A['mm-unlink'] = (el, ev) => { ev.preventDefault(); if (!confirm('Mindmap aus der App entfernen? In der Werkstatt bleibt sie erhalten.')) return; LP.db.remove('mm:' + el.dataset.key); location.hash = '#/themen'; };
-  A['mm-markdone'] = el => { const m = LP.db.get(el.dataset.id); if (m) LP.db.put(Object.assign({}, m, { done: true })); rerender(); };
-  A['mm-copy'] = async el => {
-    const l = mmLink(el.dataset.key); const c = cache(); const set = new Set(linkChapters(l));
-    const txt = c.chapters.filter(ch => set.has(ch.id)).map(ch => LP.mindmap.toSource(ch.id)).join('\n\n');
-    try { await navigator.clipboard.writeText(txt); }
-    catch (e) { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
-    toast('Skripttext kopiert. In der Werkstatt unter „Mindmap ⇒ Material für die KI“ einfügen.');
-  };
+  A['mm-close'] = () => { S.mm.selected = null; drawMM(); };
+  A['mm-all'] =() => { LP.mindmap.allIds(S.mm.id).forEach(i => S.mm.open.add(i)); drawMM(); };
+  A['mm-none'] = () => { S.mm.open.clear(); S.mm.selected = null; drawMM(); };
+  A['mm-unsure'] = el => { const s = mmState(S.mm.id) || {}; const u = Object.assign({}, s.unsure || {}); if (u[el.dataset.id]) delete u[el.dataset.id]; else u[el.dataset.id] = true; setSt('mm', S.mm.id, { unsure: u }); drawMM(); };
   A['mm-rate'] = el => {
-    const key = el.dataset.key, g = +el.dataset.g, s = mmState(key) || {};
+    const g = +el.dataset.g, s = mmState(S.mm.id) || {};
     const n = srs.next(s, g, 'mm'); n.lastGrade = g;
-    const l = mmLink(key) || {}; setSt('mm', key, n); log('mm', key, g, { fach: l.fach, gebiet: l.gebiet });
+    setSt('mm', S.mm.id, n); log('mm', S.mm.id, g);
     toast('Nächste Mindmap-Wiederholung ' + srs.label(n.interval) + '.');
-    location.hash = '#/heute';
+    S.mm = null; location.hash = '#/heute';
   };
   A.setcasegebiet = el => { S.caseGebiet = el.dataset.g; };
   A.randomcase = () => { const c = pickCase(S.caseGebiet, S.onlyRead); if (c) { S.fall = null; location.hash = '#/fall/' + c.id; } else toast('Kein passender Fall.'); };
@@ -735,6 +664,11 @@
   A.sync = async () => { try { const r = await runSync(); toast(r && !r.skipped ? `Abgeglichen (${r.changed} Änderungen übernommen).` : 'Nicht verbunden.'); } catch (e) { toast(e.message); } rerender(); };
   A['sync-connect'] = async () => { try { await LP.sync.connect(LP.sync.cfg().appKey); } catch (e) { toast(e.message); } };
   A['sync-off'] = () => { LP.sync.disconnect(); syncBadge(); rerender(); };
+  A.leave = async () => {
+    if (!confirm('Erst abgleichen, dann die Dropbox-Verbindung trennen und alles von diesem Rechner löschen? In deiner Dropbox und auf deinen anderen Geräten bleibt alles erhalten.')) return;
+    try { await runSync(); } catch (e) { if (!confirm('Abgleich fehlgeschlagen (' + e.message + '). Trotzdem löschen? Ungespeicherte Änderungen von diesem Rechner gehen dann verloren.')) return; }
+    await LP.db.clearAll(); localStorage.clear(); sessionStorage.clear(); location.hash = '#/heute'; location.reload();
+  };
   A.reset = async () => {
     if (!confirm('Wirklich alles in diesem Browser löschen? Deine Originaldateien bleiben, aber der Lernstand auf diesem Gerät ist weg (außer er ist in Dropbox oder einer Sicherung).')) return;
     await LP.db.clearAll(); localStorage.removeItem('lp.sync'); location.hash = '#/heute'; location.reload();
@@ -752,13 +686,6 @@
   CH.casegebiet = el => { S.caseGebiet = el.value; rerender(); };
   CH.onlyread = el => { S.onlyRead = el.checked; rerender(); };
   CH['note-topic'] = el => { const n = LP.db.get(el.dataset.id); const t = LP.db.get(el.value); n.topic = el.value || null; if (t) { n.gebiet = t.gebiet; n.fach = t.fach; } n.status = el.value ? 'zugeordnet' : 'offen'; LP.db.put(n); toast(el.value ? 'Zugeordnet.' : 'Zuordnung entfernt.'); rerender(); };
-  CH.mmsel = el => {
-    const on = el.checked, lvl = el.dataset.lvl;
-    if (lvl === 'g') document.querySelectorAll(`input[data-g="${el.dataset.g}"]`).forEach(x => { x.checked = on; });
-    if (lvl === 's') document.querySelectorAll(`input[data-lvl="c"][data-s="${el.dataset.s}"]`).forEach(x => { x.checked = on; });
-    if (!on && lvl !== 'g') { const g = document.querySelector(`input[data-lvl="g"][data-g="${el.dataset.g}"]`); if (g) g.checked = false; }
-    if (!on && lvl === 'c') { const s = document.querySelector(`input[data-lvl="s"][data-s="${el.dataset.s}"]`); if (s) s.checked = false; }
-  };
   CH.pick = async el => {
     const files = [...el.files].filter(f => /\.md$/i.test(f.name));
     const list = [];
@@ -832,16 +759,9 @@
   (async function start() {
     try { await LP.db.load(); }
     catch (e) { app.innerHTML = '<p class="pad">Der Browser erlaubt keinen Speicher (privates Fenster?). Bitte normal öffnen.</p>'; return; }
-    try { if (await LP.sync.handleRedirect()) { toast('Mit Dropbox verbunden. Daten werden geladen …'); if (location.hash === '#/verbinden') location.hash = '#/heute'; } } catch (e) { toast(e.message); }
-    // Direktlink für fremde Rechner: …/lernplattform/#/verbinden
-    if (location.hash === '#/verbinden') {
-      if (!LP.sync.connected()) { try { await LP.sync.connect(LP.sync.cfg().appKey); return; } catch (e) { toast(e.message); } }
-      location.hash = '#/heute';
-    }
-    // Browser bitten, den Speicher nicht automatisch zu leeren
-    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    try { if (await LP.sync.handleRedirect()) toast('Mit Dropbox verbunden.'); } catch (e) { toast(e.message); }
     route(); syncBadge();
-    if (LP.sync.connected()) runSync().then(r => { if (r && r.changed) invalidate(); rerender(); }).catch(() => rerender());
+    if (LP.sync.connected()) runSync().then(r => { if (r && r.changed) rerender(); }).catch(e => toast('Abgleich mit Dropbox fehlgeschlagen: ' + e.message));
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
   })();
 
