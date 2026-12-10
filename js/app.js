@@ -303,7 +303,7 @@
       <section class="box"><h2>Deckt ab</h2><ul class="plain">${scope || '<li class="muted">Noch keine Themen gewählt.</li>'}</ul>
       <a class="btn small" href="#/mmwahl/edit/${key}">Themen ändern</a></section>
       <p class="muted">${due ? '<b>Heute zur Wiederholung fällig.</b> ' : s.due ? `Nächste Wiederholung: ${fmtDate(s.due)}. ` : ''}Öffne deine Mindmap, frag sie dort ab („Abfragen“) und bewerte dich danach hier. Daraus plant die App die nächste Wiederholung.</p>
-      <div class="actions"><a class="btn primary big" href="${mmOpenUrl(l.mapId)}" target="_blank" rel="noopener">Mindmap öffnen ↗</a>
+      <div class="actions"><a class="btn primary big" href="${mmNewUrl(l)}" target="_blank" rel="noopener">Mindmap öffnen ↗</a>
       <button class="btn" data-act="mm-copy" data-key="${key}">Skripttext für den KI-Check kopieren</button></div>
       <div class="rate"><p>Wie gut konntest du die Mindmap aus dem Kopf nachbauen?</p>
         <button class="g1" data-act="mm-rate" data-key="${key}" data-g="1">Kaum<small>${preview[0]}</small></button>
@@ -311,6 +311,9 @@
         <button class="g3" data-act="mm-rate" data-key="${key}" data-g="3">Gut<small>${preview[2]}</small></button>
         <button class="g4" data-act="mm-rate" data-key="${key}" data-g="4">Sicher<small>${preview[3]}</small></button></div>
       ${markList}
+      <details class="box"><summary>Andere Werkstatt-Mindmap verknüpfen</summary>
+        <p class="small">Hast du die Mindmap in der Werkstatt selbst angelegt? Dann öffne sie dort, kopier die Adresse aus der Adresszeile (endet auf <code>#m-…</code>) und füg sie hier ein.</p>
+        <div class="filters"><input type="url" id="mmrelink" placeholder="https://claude.ai/artifact/…#m-…"><button class="btn" data-act="mm-relink" data-key="${key}">Verknüpfen</button></div></details>
       <p class="muted small">Verknüpft mit der Werkstatt-Mindmap <code>${esc(l.mapId)}</code>. <a href="#" data-act="mm-unlink" data-key="${key}">Aus der App entfernen</a> (löscht nichts in der Werkstatt).</p>`;
   };
 
@@ -663,7 +666,13 @@
     toast(m ? 'Mindmap verknüpft.' : 'Mindmap angelegt. Die Werkstatt öffnet sich in einem neuen Tab.');
     location.hash = '#/mindmap/' + key;
   };
-  A['mm-unlink'] = (el, ev) => { ev.preventDefault(); if (!confirm('Mindmap aus der App entfernen? In der Werkstatt bleibt sie erhalten.')) return; LP.db.remove('mm:' + el.dataset.key); location.hash = '#/themen'; };
+  A['mm-relink'] = el => {
+    const v = (($('#mmrelink') || {}).value || '').trim(), m = v.match(/#m-([a-z0-9]+)/);
+    if (!m) { toast('Das ist keine Werkstatt-Adresse mit #m-… am Ende.'); return; }
+    const l = mmLink(el.dataset.key); LP.db.put(Object.assign({}, l, { mapId: m[1] }));
+    toast('Verknüpft. „Mindmap öffnen“ führt jetzt zu dieser Werkstatt-Mindmap.'); rerender();
+  };
+  A['mm-unlink'] =(el, ev) => { ev.preventDefault(); if (!confirm('Mindmap aus der App entfernen? In der Werkstatt bleibt sie erhalten.')) return; LP.db.remove('mm:' + el.dataset.key); location.hash = '#/themen'; };
   A['mm-markdone'] = el => { const m = LP.db.get(el.dataset.id); if (m) LP.db.put(Object.assign({}, m, { done: true })); rerender(); };
   A['mm-copy'] = async el => {
     const l = mmLink(el.dataset.key); const c = cache(); const set = new Set(linkChapters(l));
@@ -859,7 +868,7 @@
 
   // ---------- Neue Fassung erkennen: version.json wird immer frisch geladen.
   // Beim Start wird sofort neu geladen, später erscheint ein Hinweis mit Knopf.
-  const APP_VERSION = 11;
+  const APP_VERSION = 12;
   async function checkVersion(onStart) {
     if (location.protocol === 'file:') return;
     try {
