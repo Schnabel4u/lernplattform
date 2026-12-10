@@ -53,7 +53,12 @@
   const isRead = chId => !!(st('read', chId) || {}).readAt;
   const mmState = chId => st('mm', chId);
   function cardDue(c, end) { const s = st('card', c.id); return s && s.reps !== undefined && s.last && !s.suspended && s.due <= end; }
-  function cardNew(c) { const s = st('card', c.id); return !s || (!s.last && !s.suspended); }
+  // Importierte Decks „ruhen“: ihre Karten werden erst fällig, wenn du sie aktivierst (z. B. nach einer schwachen Mindmap oder einem Fall).
+  // Eigene Karten aus der Kartenschmiede sind sofort aktiv.
+  const isOwnSrc = s => s && String(s.id).startsWith('S:eigene');
+  const srcDormant = s => s && s.art === 'karten' && !isOwnSrc(s) && s.dormant !== false;
+  function cardDormant(c) { const s = st('card', c.id); return srcDormant(LP.db.get(c.source)) && !(s && (s.activated || s.last)); }
+  function cardNew(c) { const s = st('card', c.id); return (!s || (!s.last && !s.suspended)) && !cardDormant(c); }
   function newToday() { const a = srs.startOfDay(now()); return LP.db.all('log').filter(l => l.type === 'card' && l.neu && l.t >= a).length; }
   function cardPool(scope) { return cache().cards.filter(c => (scope && scope !== 'alle') ? c.source === scope : inFach(c)); }
   function dueCards(scope) { const e = srs.endOfDay(now()); return cardPool(scope).filter(c => cardDue(c, e)).sort((a, b) => st('card', a.id).due - st('card', b.id).due); }
@@ -123,7 +128,7 @@
     const chs = c.chapters.filter(x => x.gebiet === g.id);
     const read = chs.filter(x => isRead(x.id)).length, mm = chs.filter(x => (mmState(x.id) || {}).reps > 0).length;
     const cases = c.cases.filter(x => x.gebiet === g.id), cs = cases.filter(x => st('case', x.id)).length;
-    const cards = c.cards.filter(x => x.gebiet === g.id), cl = cards.filter(x => (st('card', x.id) || {}).last).length;
+    const cards = c.cards.filter(x => x.gebiet === g.id && !cardDormant(x)), cl = cards.filter(x => (st('card', x.id) || {}).last).length;
     // Mindmap beherrscht: Gliederungspunkte aus Mindmaps, die mit „Gut“/„Sicher“ wiederholt wurden (halb bei „Lückenhaft“), ohne ⚑-Punkte
     let mmTotal = 0, mmKnown = 0;
     chs.forEach(ch => {
@@ -213,7 +218,8 @@
       ${ch && ch.id !== id ? `<p class="muted">Teil des Kapitels <a href="#/thema/${ch.id}">${esc(ch.title)}</a>.</p>` : ''}
       <div id="notizform"></div>
       ${notes.length ? `<aside class="notes"><h3>Deine Notizen</h3>${notes.map(n => `<div class="note">${md(n.text)}<small>${fmtDate(n.createdAt)}</small></div>`).join('')}</aside>` : ''}
-      <p class="muted small hint">Tipp: Text mit der Maus oder dem Finger markieren, dann „Wichtig“, „Nachfrage“ oder „Für Mindmap“ wählen. Antippen einer Markierung entfernt sie.</p>
+      <div id="markmodes" class="markmodes"></div>
+      <p class="muted small hint">Stift wählen und Text markieren: Gelb = grundlegend, Rot = wichtig, Grün = Definition, Lila = Prüfungspunkt (kommt in die Mindmap), Blau = Nachfrage. „🃏 Karte“ macht aus der Auswahl eine eigene Karteikarte. Mit „Auswählen“ markierst du erst und entscheidest danach. Antippen einer Markierung entfernt sie.</p>
       ${kids.length > 1 ? `<details class="toc"><summary>Inhalt (${kids.length})</summary><ul>${kids.map(k => `<li><a href="#" data-act="jump" data-id="${k.id}">${esc(k.title)}</a></li>`).join('')}</ul></details>` : ''}
       <article class="skript">${body || '<p class="muted">Kein Text unter dieser Überschrift.</p>'}</article>`;
   };
@@ -309,15 +315,15 @@
     const decks = c.srcs.filter(s => s.art === 'karten' && inFach(s));
     const e = srs.endOfDay(now());
     const due = dueCards().length, nw = newCards().length;
-    let h = `<h1>Karteikarten</h1><p class="muted">Karten sind die gezielte Ergänzung: Was in Mindmap oder Fall gewackelt hat, sitzt mit den Karten fest.</p>
+    let h = `<h1>Karteikarten</h1><p class="muted">Karten sind die gezielte Ergänzung. Deine eigenen Karten (Kartenschmiede: im Skript Text markieren ⇒ „Karte“) lernst du ganz normal. Eingelesene Decks <b>ruhen</b>: Ihre Karten kommen erst in den Stapel, wenn du sie aktivierst, etwa nach einer schwachen Mindmap oder einem Fall.</p>
       <div class="box"><b>${due}</b> fällig · <b>${nw}</b> neue heute (Grenze ${settings().newPerDay} pro Tag) ${due + nw ? '<a class="btn primary" href="#/lernen/alle">Lernen</a>' : ''}</div>`;
-    if (!decks.length) return h + '<p class="muted">Noch keine Karten eingelesen.</p>';
-    h += '<div class="tbl"><table><thead><tr><th>Deck</th><th>Gebiet</th><th>Karten</th><th>neu</th><th>fällig</th><th></th></tr></thead><tbody>';
+    if (!decks.length) return h + '<p class="muted">Noch keine Karten. Markiere im Skript eine Textstelle und wähle „🃏 Karte“.</p>';
+    h += '<div class="tbl"><table><thead><tr><th>Deck</th><th>Gebiet</th><th>Karten</th><th>aktiv</th><th>neu</th><th>fällig</th><th></th></tr></thead><tbody>';
     for (const d of decks) {
       const cs = c.cards.filter(x => x.source === d.id);
-      const n = cs.filter(cardNew).length, du = cs.filter(x => cardDue(x, e)).length;
-      h += `<tr><td><a href="#/deck/${d.id}">${esc(d.name)}</a></td><td class="muted">${esc(gName(d.gebiet))}</td><td>${cs.length}</td><td>${n}</td><td>${du}</td>
-        <td><a class="btn small" href="#/lernen/${d.id}">Lernen</a></td></tr>`;
+      const n = cs.filter(cardNew).length, du = cs.filter(x => cardDue(x, e)).length, act = cs.filter(x => !cardDormant(x)).length;
+      h += `<tr><td><a href="#/deck/${d.id}">${esc(d.name)}</a>${srcDormant(d) ? ' <span class="tag">ruht</span>' : ''}</td><td class="muted">${esc(gName(d.gebiet))}</td><td>${cs.length}</td><td>${act}</td><td>${n}</td><td>${du}</td>
+        <td>${n + du ? `<a class="btn small" href="#/lernen/${d.id}">Lernen</a>` : ''}</td></tr>`;
     }
     return h + '</tbody></table></div>';
   };
@@ -326,15 +332,22 @@
     const d = LP.db.get(id);
     if (!d) return '<p>Deck nicht gefunden.</p>';
     const cs = cache().cards.filter(x => x.source === id);
-    let last = '', h = `<nav class="crumbs"><a href="#/karten">Karten</a></nav><h1>${esc(d.name)}</h1><p class="muted">${cs.length} Karten · ${esc(gName(d.gebiet))}</p>`;
+    const dormant = srcDormant(d);
+    let last = '', h = `<nav class="crumbs"><a href="#/karten">Karten</a></nav><h1>${esc(d.name)}</h1><p class="muted">${cs.length} Karten · ${esc(gName(d.gebiet))}</p>
+      ${isOwnSrc(d) ? '' : `<div class="box">${dormant ? 'Dieses Deck <b>ruht</b>: Karten kommen nur in den Lernstapel, wenn du sie einzeln aktivierst (oder die App sie dir nach einer schwachen Mindmap bzw. einem Fall vorschlägt).' : 'Dieses Deck ist <b>komplett aktiv</b>: alle Karten kommen nach und nach als neue Karten.'}
+        <button class="btn small" data-act="deck-dormant" data-id="${d.id}">${dormant ? 'Ganzes Deck aktivieren' : 'Deck wieder ruhen lassen'}</button></div>`}`;
     for (const c of cs) {
       const p = c.path.join(' › ');
       if (p !== last) { h += `<h3 class="path">${esc(p)}</h3>`; last = p; }
       const s = st('card', c.id);
-      h += `<details class="card"><summary>${LP.mdInline(c.front)} ${s && s.suspended ? '<span class="tag">ausgesetzt</span>' : s && s.last ? `<span class="tag ok">Kasten ${srs.box(s)}</span>` : ''}</summary>
+      const dm = cardDormant(c);
+      h += `<details class="card" id="card-${c.id}" ${S.openCard === c.id ? 'open' : ''}><summary>${LP.mdInline(c.front)} ${s && s.suspended ? '<span class="tag">ausgesetzt</span>' : s && s.last ? `<span class="tag ok">Kasten ${srs.box(s)}</span>` : dm ? '<span class="tag">ruht</span>' : '<span class="tag due">im Stapel</span>'}</summary>
         <div class="back">${md(c.back) || '<p class="muted">(leere Rückseite)</p>'}</div>
-        <button class="btn small ghost" data-act="suspend" data-id="${c.id}">${s && s.suspended ? 'Wieder aufnehmen' : 'Aussetzen'}</button></details>`;
+        <div class="actions"><button class="btn small" data-act="card-edit" data-id="${c.id}">Bearbeiten</button>
+        ${dm ? `<button class="btn small" data-act="card-activate" data-id="${c.id}">In den Lernstapel</button>` : ''}
+        <button class="btn small ghost" data-act="suspend" data-id="${c.id}">${s && s.suspended ? 'Wieder aufnehmen' : 'Aussetzen'}</button></div></details>`;
     }
+    if (S.openCard) { const id = S.openCard; S.openCard = null; setTimeout(() => { const el = document.getElementById('card-' + id); if (el) el.scrollIntoView({ block: 'center' }); }, 60); }
     return h;
   };
 
@@ -419,7 +432,7 @@
     const list = all.filter(m => (type === 'alle' || m.type === type) && (showDone || !m.done))
       .sort((a, b) => (cache().rank.get((LP.db.get(a.topic) || {}).source) || 0) - (cache().rank.get((LP.db.get(b.topic) || {}).source) || 0) || b.createdAt - a.createdAt);
     let h = `${inboxSwitch('marks')}<h1>Markierungen</h1>
-      <p class="muted">Alles, was du im Skript markiert hast. „Nachfrage“ kannst du mit einer Frage versehen und als geklärt abhaken. „Für Mindmap“ erscheint als ◆-Punkt in der Mindmap des Kapitels.</p>
+      <p class="muted">Alles, was du im Skript markiert hast. „Nachfrage“ kannst du mit einer Frage versehen und als geklärt abhaken. Lila „Prüfungspunkt“ erscheint als ◆-Punkt in der Mindmap des Kapitels. Aus jeder Markierung kannst du eine Karte machen.</p>
       <div class="tabs">${['alle', ...Object.keys(T)].map(k => `<button class="${type === k ? 'on' : ''}" data-act="marktype" data-t="${k}">${k === 'alle' ? 'Alle' : T[k].icon + ' ' + T[k].label} (${all.filter(m => (k === 'alle' || m.type === k) && !m.done).length})</button>`).join('')}</div>
       <label class="small"><input type="checkbox" data-change="markdone" ${showDone ? 'checked' : ''}> erledigte zeigen</label>`;
     if (!list.length) return h + '<p class="muted">Keine Markierungen. Markiere im Skript eine Textstelle, dann erscheint sie hier.</p>';
@@ -433,6 +446,7 @@
         ${m.type === 'frage' ? `<textarea rows="2" placeholder="Deine Frage dazu …" data-change="mark-note" data-id="${m.id}">${esc(m.note || '')}</textarea>` : (m.note ? `<p>${esc(m.note)}</p>` : '')}
         <div class="actions">
           <select data-change="mark-type" data-id="${m.id}">${Object.keys(T).map(k => `<option value="${k}" ${m.type === k ? 'selected' : ''}>${T[k].label}</option>`).join('')}</select>
+          <button class="btn small" data-act="mark-card" data-id="${m.id}">🃏 Karte daraus</button>
           <button class="btn small" data-act="mark-done" data-id="${m.id}">${m.done ? 'Wieder öffnen' : (m.type === 'frage' ? 'Geklärt' : 'Erledigt')}</button>
           <button class="btn small ghost" data-act="mark-del" data-id="${m.id}">Löschen</button></div></div>`;
     }
@@ -591,7 +605,14 @@
     const n = srs.next(s, g, 'mm'); n.lastGrade = g;
     setSt('mm', S.mm.id, n); log('mm', S.mm.id, g);
     toast('Nächste Mindmap-Wiederholung ' + srs.label(n.interval) + '.');
-    S.mm = null; location.hash = '#/heute';
+    // Wackelige Punkte oder schwache Bewertung: passende Karten aus dem ruhenden Bestand vorschlagen
+    const unsureIds = Object.keys(n.unsure || {});
+    const ch = LP.db.get(S.mm.id);
+    const terms = unsureIds.map(id => { const t = LP.db.get(id); return t && (t.title || t.text); }).filter(Boolean);
+    if (g <= 2 && !terms.length && ch) terms.push(ch.title);
+    S.mm = null;
+    if (terms.length && LP.forge && LP.forge.suggest(terms, ch ? ch.gebiet : null, 'Mindmap „' + (ch ? ch.title : '') + '“')) return;
+    location.hash = '#/heute';
   };
   A.setcasegebiet = el => { S.caseGebiet = el.dataset.g; };
   A.randomcase = () => { const c = pickCase(S.caseGebiet, S.onlyRead); if (c) { S.fall = null; location.hash = '#/fall/' + c.id; } else toast('Kein passender Fall.'); };
@@ -603,6 +624,11 @@
     setSt('case', id, n); log('case', id, g, { zuordnung: (c.gebieteAlle || [c.gebiet]).includes(S.fall.guess) });
     toast('Gespeichert. Wiedervorlage ' + srs.label(n.interval) + '.');
     S.fall = null;
+    if (g <= 2 && LP.forge) {
+      const heads = (c.loesung.match(/^#{2,6}\s+.+$/gm) || []).map(x => x.replace(/^#+\s+/, ''));
+      const terms = [c.meta && c.meta.verortung, ...heads].filter(Boolean);
+      if (terms.length && LP.forge.suggest(terms, c.gebiet, 'Fall „' + c.title + '“')) return;
+    }
     const nx = pickCase(S.caseGebiet, S.onlyRead);
     location.hash = nx && nx.id !== id ? '#/fall/' + nx.id : '#/faelle';
   };
@@ -628,23 +654,22 @@
   A['note-del'] = el => { if (confirm('Notiz löschen?')) { LP.db.remove(el.dataset.id); rerender(); } };
   A['note-card'] = el => {
     const n = LP.db.get(el.dataset.id); const lines = n.text.split('\n');
-    $('#cf-' + n.id).innerHTML = `<div class="box"><label>Frage<textarea id="cf-front" rows="2">${esc(lines[0])}</textarea></label>
-      <label>Antwort<textarea id="cf-back" rows="4">${esc(lines.slice(1).join('\n'))}</textarea></label>
-      <select id="cf-gebiet">${gebietOptions(n.gebiet || (LP.db.get(n.topic) || {}).gebiet, n.fach)}</select>
-      <button class="btn primary" data-act="card-save" data-id="${n.id}">Karte anlegen</button></div>`;
+    LP.forge.open({ front: lines[0], back: lines.slice(1).join('\n'), gebiet: n.gebiet || (LP.db.get(n.topic) || {}).gebiet, topic: n.topic,
+      onSaved: () => { n.status = 'erledigt'; LP.db.put(n); } });
   };
-  A['card-save'] = el => {
-    const n = LP.db.get(el.dataset.id);
-    const front = $('#cf-front').value.trim(), back = $('#cf-back').value.trim(), gebiet = $('#cf-gebiet').value;
-    if (!front) return;
+  function makeOwnCard(front, back, gebiet, path, topic) {
     const fach = LP.gebietFach(gebiet), sid = 'S:eigene-' + fach;
     if (!LP.db.get(sid)) LP.db.put({ id: sid, kind: 'source', key: 'eigene-' + fach, name: 'Eigene Karten ' + LP.fach(fach).name, art: 'karten', fach, gebiet, file: '(in der App erstellt)', count: 0 });
     const src = LP.db.get(sid); src.count = (src.count || 0) + 1; LP.db.put(src);
-    const t = n.topic && LP.db.get(n.topic);
-    LP.db.put({ id: 'C:own' + Date.now().toString(36), kind: 'card', source: sid, fach, gebiet, path: t ? [t.title] : ['Aus der Inbox'], front, back, order: Date.now() });
-    n.status = 'erledigt'; LP.db.put(n); invalidate();
-    toast('Karte angelegt.'); rerender();
-  };
+    const card = LP.db.put({ id: 'C:own' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind: 'card', source: sid, fach, gebiet, path: path || ['Eigene Karten'], front, back, topic: topic || null, order: Date.now() });
+    invalidate();
+    return card;
+  }
+  A['mark-card'] = el => { const m = LP.db.get(el.dataset.id); LP.forge.open({ back: m.text, gebiet: m.gebiet, topic: m.topic, fromText: m.text }); };
+  A.markmode = el =>LP.marks.setMode(el.dataset.m);
+  A['deck-dormant'] = el => { const s = LP.db.get(el.dataset.id); s.dormant = !srcDormant(s) ? true : false; LP.db.put(s); invalidate(); rerender(); };
+  A['card-edit'] = el => LP.forge.open({ cardId: el.dataset.id });
+  A['card-activate'] = el => { setSt('card', el.dataset.id, { activated: true }); toast('Karte ist jetzt im Lernstapel.'); rerender(); };
   A.import = () => {
     const L = S.importList.filter(f => f.include);
     const res = { skript: 0, karten: 0, faelle: 0, n: 0 };
@@ -765,5 +790,6 @@
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
   })();
 
-  LP.app = { route, cache, invalidate, S, rerender, toast, views, A, CH, inFach, faecher, gName, fmtDate, after: [] };
+  LP.app = { route, cache, invalidate, S, rerender, toast, views, A, CH, inFach, faecher, gName, fmtDate, after: [],
+    st, setSt, cardDormant, srcDormant, makeOwnCard, gebietOptions };
 })(window.LP);

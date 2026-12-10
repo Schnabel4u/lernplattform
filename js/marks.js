@@ -1,16 +1,24 @@
-/* Markierungen im Skript: Textstelle auswählen, dann als „Wichtig“, „Nachfrage“ oder „Für Mindmap“ speichern.
-   Gespeichert wird der markierte Wortlaut samt Überschrift, unter der er steht. Die Originaldatei bleibt unverändert. */
+/* Markierungen im Skript mit Werkzeugleiste.
+   Modi: „Auswählen“ (erst markieren, dann entscheiden) oder ein fester Stift (Grundlegend, Wichtig, Definition,
+   Prüfungspunkt/Mindmap, Nachfrage) bzw. „Karte“ (Kartenschmiede). Mit festem Stift wird jede Auswahl sofort markiert.
+   Gespeichert wird der markierte Wortlaut samt Überschrift. Die Originaldatei bleibt unverändert. */
 window.LP = window.LP || {};
 (function (LP) {
   const TYPES = {
-    wichtig: { label: 'Wichtig', icon: '★' },
-    frage: { label: 'Nachfrage', icon: '?' },
-    mindmap: { label: 'Für Mindmap', icon: '◆' }
+    grund: { label: 'Grundlegend', icon: '▍', short: 'Gelb' },
+    wichtig: { label: 'Wichtig', icon: '!', short: 'Rot' },
+    definition: { label: 'Definition', icon: 'Def', short: 'Grün' },
+    mindmap: { label: 'Prüfungspunkt / Mindmap', icon: '◆', short: 'Lila' },
+    frage: { label: 'Nachfrage', icon: '?', short: 'Blau' }
   };
+  const MODES = [['auswahl', '✎ Auswählen'], ...Object.keys(TYPES).map(k => [k, TYPES[k].icon + ' ' + TYPES[k].label]), ['karte', '🃏 Karte']];
   const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const mode = () => localStorage.getItem('lp.markmode') || 'auswahl';
+  const touch = () => matchMedia('(pointer: coarse)').matches;
 
   // Sucht den Wortlaut im Abschnitt (auch über Fettdruck o. Ä. hinweg) und umschließt ihn mit <mark>.
   function highlight(root, m) {
+    if (!TYPES[m.type]) return false;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const nodes = []; const map = []; let full = '';
     for (let t = walker.nextNode(); t; t = walker.nextNode()) {
@@ -44,13 +52,22 @@ window.LP = window.LP || {};
     document.querySelectorAll('article.skript section[data-tid]').forEach(sec => {
       marks.filter(m => m.topic === sec.dataset.tid).sort((a, b) => a.createdAt - b.createdAt).forEach(m => highlight(sec, m));
     });
+    drawModes();
+  }
+  function drawModes() {
+    const el = document.getElementById('markmodes');
+    if (el) el.innerHTML = '<span class="muted small">Stift:</span>' + MODES.map(([k, l]) => `<button class="mode-${k} ${mode() === k ? 'on' : ''}" data-act="markmode" data-m="${k}">${l}</button>`).join('');
   }
 
-  // ---- Werkzeugleiste bei Textauswahl
+  // ---- Auswahl-Leiste (Modus „Auswählen“, und auf dem Handy als Bestätigung des festen Stifts)
   const bar = document.createElement('div');
   bar.id = 'seltools'; bar.hidden = true;
-  bar.innerHTML = Object.keys(TYPES).map(k => `<button data-mark-type="${k}" class="hl-${k}">${TYPES[k].icon} ${TYPES[k].label}</button>`).join('');
   document.body.appendChild(bar);
+  function fillBar() {
+    const m = mode();
+    const keys = m === 'auswahl' ? [...Object.keys(TYPES), 'karte'] : [m];
+    bar.innerHTML = keys.map(k => `<button data-mark-type="${k}" class="hl-${k}">${k === 'karte' ? '🃏 Karte' : TYPES[k].icon + ' ' + TYPES[k].label}</button>`).join('');
+  }
 
   function currentSection(sel) {
     if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
@@ -58,29 +75,41 @@ window.LP = window.LP || {};
     const el = (n.nodeType === 1 ? n : n.parentElement);
     return el && el.closest('article.skript section[data-tid]');
   }
+
+  function act(type) {
+    const sel = window.getSelection(); const sec = currentSection(sel);
+    if (!sec) return;
+    const text = norm(sel.toString()).slice(0, 1500);
+    if (text.length < 2) return;
+    const t = LP.db.get(sec.dataset.tid);
+    sel.removeAllRanges(); bar.hidden = true;
+    if (type === 'karte') { LP.forge.open({ back: text, gebiet: t.gebiet, topic: t.id, fromText: text }); return; }
+    LP.db.put({ id: 'M:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: 'mark', type, text,
+      topic: t.id, fach: t.fach, gebiet: t.gebiet, note: '', done: false, createdAt: Date.now() });
+    LP.app.rerender();
+    LP.app.toast(TYPES[type].label + ' markiert.');
+  }
+
   document.addEventListener('selectionchange', () => {
     const sel = window.getSelection();
     const sec = currentSection(sel);
     if (!sec || norm(sel.toString()).length < 2) { bar.hidden = true; return; }
+    if (mode() !== 'auswahl' && !touch()) return; // am PC markiert der feste Stift beim Loslassen der Maus
+    fillBar();
     const r = sel.getRangeAt(0).getBoundingClientRect();
     bar.hidden = false;
-    if (window.innerWidth >= 700) { bar.style.top = Math.max(60, r.top - 48) + 'px'; bar.style.left = Math.max(8, Math.min(window.innerWidth - 380, r.left)) + 'px'; }
+    if (window.innerWidth >= 700) { bar.style.top = Math.max(60, r.top - 48) + 'px'; bar.style.left = Math.max(8, Math.min(window.innerWidth - 640, r.left)) + 'px'; }
     else { bar.style.top = ''; bar.style.left = ''; }
+  });
+  // Fester Stift am PC: Auswahl ist fertig, sobald die Maustaste losgelassen wird
+  document.addEventListener('mouseup', e => {
+    if (touch() || mode() === 'auswahl' || (e.target.closest && e.target.closest('#seltools, dialog'))) return;
+    setTimeout(() => { if (currentSection(window.getSelection())) act(mode()); }, 30);
   });
   // mousedown statt click, damit die Auswahl beim Tippen nicht verloren geht
   bar.addEventListener('mousedown', e => e.preventDefault());
-  bar.addEventListener('click', e => {
-    const b = e.target.closest('[data-mark-type]'); if (!b) return;
-    const sel = window.getSelection(); const sec = currentSection(sel);
-    if (!sec) return;
-    const text = norm(sel.toString()).slice(0, 1500);
-    const t = LP.db.get(sec.dataset.tid);
-    LP.db.put({ id: 'M:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: 'mark', type: b.dataset.markType, text,
-      topic: t.id, fach: t.fach, gebiet: t.gebiet, note: '', done: false, createdAt: Date.now() });
-    sel.removeAllRanges(); bar.hidden = true;
-    LP.app.rerender();
-    LP.app.toast(TYPES[b.dataset.markType].label + ' markiert.');
-  });
+  bar.addEventListener('click', e => { const b = e.target.closest('[data-mark-type]'); if (b) act(b.dataset.markType); });
+
   // Antippen einer Markierung im Skript: entfernen
   document.addEventListener('click', e => {
     const mk = e.target.closest('mark[data-mark]'); if (!mk) return;
@@ -89,5 +118,5 @@ window.LP = window.LP || {};
     if (confirm(`Markierung „${TYPES[m.type].label}“ entfernen?`)) { LP.db.remove(m.id); LP.app.rerender(); }
   });
 
-  LP.marks = { TYPES, apply, highlight };
+  LP.marks = { TYPES, apply, highlight, mode, setMode: m => { localStorage.setItem('lp.markmode', m); drawModes(); } };
 })(window.LP);
