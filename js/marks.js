@@ -5,8 +5,8 @@
 window.LP = window.LP || {};
 (function (LP) {
   const TYPES = {
-    grund: { label: 'Grundlegend', icon: '▍', short: 'Gelb' },
-    wichtig: { label: 'Wichtig', icon: '!', short: 'Rot' },
+    grund: { label: 'Wichtig', icon: '▍', short: 'Gelb' },
+    wichtig: { label: 'Sehr wichtig', icon: '!', short: 'Rot' },
     definition: { label: 'Definition', icon: 'Def', short: 'Grün' },
     mindmap: { label: 'Prüfungspunkt / Mindmap', icon: '◆', short: 'Lila' },
     frage: { label: 'Nachfrage', icon: '?', short: 'Blau' }
@@ -85,7 +85,7 @@ window.LP = window.LP || {};
     sel.removeAllRanges(); bar.hidden = true;
     if (type === 'karte') { LP.forge.open({ back: text, gebiet: t.gebiet, topic: t.id, fromText: text }); return; }
     LP.db.put({ id: 'M:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: 'mark', type, text,
-      topic: t.id, fach: t.fach, gebiet: t.gebiet, note: '', done: false, createdAt: Date.now() });
+      topic: t.id, fach: t.fach, gebiet: t.gebiet, note: '', done: false, createdAt: Date.now(), v: 2 });
     LP.app.rerender();
     LP.app.toast(TYPES[type].label + ' markiert.');
   }
@@ -118,5 +118,12 @@ window.LP = window.LP || {};
     if (confirm(`Markierung „${TYPES[m.type].label}“ entfernen?`)) { LP.db.remove(m.id); LP.app.rerender(); }
   });
 
-  LP.marks = { TYPES, apply, highlight, mode, setMode: m => { localStorage.setItem('lp.markmode', m); drawModes(); } };
+  // Frühere gelbe „Wichtig“-Markierungen (vor den Farbstiften) bleiben gelb: Typ „wichtig“ ohne v:2 ⇒ „grund“ (gelb)
+  function migrate() {
+    let n = 0;
+    LP.db.all('mark').forEach(m => { if (m.type === 'wichtig' && m.v !== 2) { m.type = 'grund'; m.v = 2; LP.db.put(m, { silent: true }); n++; } });
+    return n;
+  }
+
+  LP.marks = { TYPES, apply, migrate, highlight, mode, setMode: m => { localStorage.setItem('lp.markmode', m); drawModes(); } };
 })(window.LP);

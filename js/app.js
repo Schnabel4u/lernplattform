@@ -219,7 +219,7 @@
       <div id="notizform"></div>
       ${notes.length ? `<aside class="notes"><h3>Deine Notizen</h3>${notes.map(n => `<div class="note">${md(n.text)}<small>${fmtDate(n.createdAt)}</small></div>`).join('')}</aside>` : ''}
       <div id="markmodes" class="markmodes"></div>
-      <p class="muted small hint">Stift wählen und Text markieren: Gelb = grundlegend, Rot = wichtig, Grün = Definition, Lila = Prüfungspunkt (kommt in die Mindmap), Blau = Nachfrage. „🃏 Karte“ macht aus der Auswahl eine eigene Karteikarte. Mit „Auswählen“ markierst du erst und entscheidest danach. Antippen einer Markierung entfernt sie.</p>
+      <p class="muted small hint">Stift wählen und Text markieren: Gelb = wichtig (Standard), Rot = sehr wichtig, problematisch oder besonders merkenswert, Grün = Definition, Lila = Prüfungspunkt (kommt in die Mindmap), Blau = Nachfrage. „🃏 Karte“ macht aus der Auswahl eine eigene Karteikarte. Mit „Auswählen“ markierst du erst und entscheidest danach. Antippen einer Markierung entfernt sie.</p>
       ${kids.length > 1 ? `<details class="toc"><summary>Inhalt (${kids.length})</summary><ul>${kids.map(k => `<li><a href="#" data-act="jump" data-id="${k.id}">${esc(k.title)}</a></li>`).join('')}</ul></details>` : ''}
       <article class="skript">${body || '<p class="muted">Kein Text unter dieser Überschrift.</p>'}</article>`;
   };
@@ -772,7 +772,7 @@
   }
   async function runSync() {
     syncBadge('run');
-    try { const r = await LP.sync.run(); if (r && r.changed) { invalidate(); } return r; }
+    try { const r = await LP.sync.run(); if (r && r.changed) { invalidate(); if (LP.marks) LP.marks.migrate(); } return r; }
     finally { syncBadge(); }
   }
   let syncTimer = null;
@@ -781,11 +781,28 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden && LP.sync.connected()) runSync().catch(() => {}); });
 
   // ---------- Start
+  // ---------- Neue Fassung erkennen: version.json wird immer frisch geladen.
+  // Beim Start wird sofort neu geladen, später erscheint ein Hinweis mit Knopf.
+  const APP_VERSION = 7;
+  async function checkVersion(onStart) {
+    if (location.protocol === 'file:') return;
+    try {
+      const v = (await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json()).v;
+      if (!(v > APP_VERSION)) { sessionStorage.removeItem('lp.reloaded'); return; }
+      if (onStart && sessionStorage.getItem('lp.reloaded') !== String(v)) { sessionStorage.setItem('lp.reloaded', String(v)); await LP.db.flush(); location.reload(); return; }
+      if (!$('#updbar')) { const b = document.createElement('div'); b.id = 'updbar'; b.innerHTML = 'Neue Fassung der App verfügbar. <button class="btn small primary" data-act="reload">Jetzt laden</button>'; document.body.appendChild(b); }
+    } catch (e) { /* offline: egal */ }
+  }
+  A.reload = async () => { await LP.db.flush(); location.reload(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(false); });
+
   (async function start() {
     try { await LP.db.load(); }
     catch (e) { app.innerHTML = '<p class="pad">Der Browser erlaubt keinen Speicher (privates Fenster?). Bitte normal öffnen.</p>'; return; }
+    if (LP.marks) LP.marks.migrate();
     try { if (await LP.sync.handleRedirect()) toast('Mit Dropbox verbunden.'); } catch (e) { toast(e.message); }
     route(); syncBadge();
+    checkVersion(true);
     if (LP.sync.connected()) runSync().then(r => { if (r && r.changed) rerender(); }).catch(e => toast('Abgleich mit Dropbox fehlgeschlagen: ' + e.message));
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
   })();
