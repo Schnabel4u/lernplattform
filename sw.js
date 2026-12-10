@@ -1,6 +1,6 @@
 /* Offline-Unterstützung: die App-Dateien werden zwischengespeichert, damit sie auch ohne Netz (z. B. in der Bibliothek) starten.
    Online wird immer beim Server nachgefragt, ob es eine neuere Fassung gibt (cache: 'no-cache'), damit Änderungen sofort ankommen. */
-const VERSION = 'lp-v11';
+const VERSION = 'lp-v12';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/db.js', 'js/md.js', 'js/srs.js', 'js/parse.js', 'js/sync.js', 'js/mindmap.js', 'js/marks.js', 'js/app.js', 'js/search.js', 'js/forge.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
