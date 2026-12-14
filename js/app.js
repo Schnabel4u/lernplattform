@@ -175,19 +175,33 @@
         const nCases = c.cases.filter(x => x.gebiet === g.id).length;
         const sum = gebietSummary(g);
         const openKey = 'lp.open.' + g.id;
+        // Jede Mindmap nur einmal zeigen: am Gebiet, wenn sie das ganze Gebiet abdeckt, am Skript, wenn sie das
+        // ganze Skript abdeckt, sonst beim ersten Kapitel einer Folge; die weiteren Kapitel bekommen nur einen Strich.
+        const gChs = c.chapters.filter(x => x.gebiet === g.id);
+        const covers = (l, chs) => { const set = new Set(linkChapters(l)); return chs.length && chs.every(x => set.has(x.id)); };
+        const gFull = allLinks().filter(l => linkGebiete(l).includes(g.id) || covers(l, gChs));
+        const shown = new Set(gFull.map(l => l.key));
         h += `<details class="gebiet" data-key="${openKey}" ${localStorage.getItem(openKey) === '0' ? '' : 'open'}><summary><span>${esc(g.name)}</span>${chain(sum)}</summary>
-          <p class="gebietmm"><span class="small muted">Mindmaps:</span> ${LP.db.all('mmlink').filter(l => linkChapters(l).some(id => (LP.db.get(id) || {}).gebiet === g.id)).map(mmChip).join(' ')} ${mmPlus(f.id, 'G:' + g.id, '+ Neue Mindmap')}</p>`;
+          <p class="gebietmm"><span class="small muted">Mindmaps:</span> ${gFull.map(l => mmChip(l) + ' <span class="small muted">gilt für das ganze Gebiet</span>').join(' ')} ${mmPlus(f.id, 'G:' + g.id, '+ Neue Mindmap')}</p>`;
         if (!sk.length) h += '<p class="muted">Noch kein Skript eingelesen.</p>';
         for (const s of sk) {
           const root = c.topics.find(t => t.source === s.id && t.parent === null);
           const chs = c.chapters.filter(t => t.source === s.id);
-          h += `<h4><a href="#/thema/${root ? root.id : ''}">${esc(s.name)}</a></h4><ul class="chapters">`;
+          const sFull = allLinks().filter(l => !shown.has(l.key) && covers(l, chs));
+          sFull.forEach(l => shown.add(l.key));
+          h += `<h4 class="skripthead"><a href="#/thema/${root ? root.id : ''}">${esc(s.name)}</a>${sFull.map(l => ' ' + mmChip(l) + ' <span class="small muted">gilt für alle Kapitel</span>').join('')}</h4>
+            <ul class="chapters${sFull.length ? ' mmgroup' : ''}">`;
+          let prev = new Set();
           for (const ch of chs) {
             const r = isRead(ch.id), ms = mmsOf(ch.id), m = ms.length ? ms.map(x => mmState(x.key) || {}).sort((a, b) => (a.due || 0) - (b.due || 0))[0] : null;
             const mmDueNow = m && m.due <= srs.endOfDay(now());
+            const own = ms.filter(l => !shown.has(l.key)), fresh = own.filter(l => !prev.has(l.key)), cont = own.filter(l => prev.has(l.key));
+            prev = new Set(own.map(l => l.key));
+            const mmCell = !ms.length ? mmPlus(f.id, ch.id, '+')
+              : fresh.map(mmChip).join(' ') + cont.map(l => `<a class="mmcont" href="#/mindmap/${l.key}" title="Gleiche Mindmap wie oben: ${esc(l.title)}">┃</a>`).join('');
             h += `<li><span class="dots"><i class="${r ? 'on' : ''}" title="gelesen"></i><i class="${m && m.reps ? 'on' : ''} ${mmDueNow ? 'due' : ''}" title="Mindmap wiederholt"></i></span>
               <a href="#/thema/${ch.id}">${esc(ch.title)}</a>
-              ${ms.length ? ms.map(mmChip).join(' ') : mmPlus(f.id, ch.id, '+')}</li>`;
+              ${mmCell}</li>`;
           }
           h += '</ul>';
         }
@@ -254,11 +268,11 @@
     let pre = new Set(), preG = new Set(), title = '';
     if (l) { (l.chapters || []).forEach(x => pre.add(x)); linkGebiete(l).forEach(x => preG.add(x)); title = l.title; }
     else if (a2 && a2.startsWith('G:')) { preG.add(a2.slice(2)); title = (LP.gebiet(a2.slice(2)) || {}).name || ''; }
-    else if (a2) { const t = LP.db.get(a2); if (t) { pre.add(a2); title = t.title.replace(/[*_`]/g, ''); } }
+    else if (a2) { const t = LP.db.get(a2); if (t) pre.add(a2); }
     const openG = new Set([...preG, ...[...pre].map(id => (LP.db.get(id) || {}).gebiet)]);
     let h = `<nav class="crumbs"><a href="#/themen">${esc(f.name)}</a> › Mindmap</nav><h1>${l ? 'Mindmap: Themen ändern' : 'Neue Mindmap'}</h1>
       <p class="muted">Leg selbst fest, welche Themen diese Mindmap abdeckt: ein ganzes Gebiet, ein ganzes Skript oder beliebige einzelne Kapitel, auch aus verschiedenen Skripten.</p>
-      <div class="form"><label>Name der Mindmap <input type="text" id="mmtitle" value="${esc(title)}" placeholder="z. B. Allgemeiner Teil IPR"></label></div>
+      <div class="form"><label>Name der Mindmap <input type="text" id="mmtitle" value="${esc(title)}" placeholder="wie in der Werkstatt, z. B. Kündigungsschutzklage"></label></div>
       <div class="mmpick">`;
     for (const g of f.gebiete) {
       const sk = c.srcs.filter(s => s.gebiet === g.id && s.art === 'skript');
@@ -856,9 +870,18 @@
     el.textContent = state === 'run' ? '⟳' : c.error ? '!' : '✓';
     el.title = state === 'run' ? 'Gleiche ab …' : c.error ? 'Abgleich fehlgeschlagen: ' + c.error : 'Abgeglichen ' + (c.last ? new Date(c.last).toLocaleString('de-DE') : '');
   }
+  // Früher wurde der Name der Mindmap mit dem Titel des ersten Kapitels vorbelegt. Bekannte Fälle auf den
+  // Namen aus der Werkstatt umstellen (einmalig, wird über Dropbox mit abgeglichen).
+  const MM_TITLES = { mxmy17gsik8avm: 'Kündigungsschutzklage' };
+  function fixMmTitles() {
+    for (const l of LP.db.all('mmlink')) {
+      const t = MM_TITLES[l.mapId] || (/^So arbeitest du mit diese/i.test(l.title || '') && /arbeit/i.test((LP.fach(l.fach) || {}).name || '') ? 'Kündigungsschutzklage' : '');
+      if (t && /^So arbeitest du mit diese/i.test(l.title || '')) { LP.db.put(Object.assign({}, l, { title: t })); invalidate(); }
+    }
+  }
   async function runSync() {
     syncBadge('run');
-    try { const r = await LP.sync.run(); if (r && r.changed) { invalidate(); if (LP.marks) LP.marks.migrate(); } return r; }
+    try { const r = await LP.sync.run(); if (r && r.changed) { invalidate(); if (LP.marks) LP.marks.migrate(); fixMmTitles(); } return r; }
     finally { syncBadge(); }
   }
   let syncTimer = null;
@@ -868,7 +891,7 @@
 
   // ---------- Neue Fassung erkennen: version.json wird immer frisch geladen.
   // Beim Start wird sofort neu geladen, später erscheint ein Hinweis mit Knopf.
-  const APP_VERSION = 12;
+  const APP_VERSION = 13;
   async function checkVersion(onStart) {
     if (location.protocol === 'file:') return;
     try {
@@ -886,6 +909,7 @@
     try { await LP.db.load(); }
     catch (e) { app.innerHTML = '<p class="pad">Der Browser erlaubt keinen Speicher (privates Fenster?). Bitte normal öffnen.</p>'; return; }
     if (LP.marks) LP.marks.migrate();
+    fixMmTitles();
     checkVersion(true);
     try { if (await LP.sync.handleRedirect()) { toast('Mit Dropbox verbunden. Daten werden geladen …'); if (location.hash === '#/verbinden') location.hash = '#/heute'; } } catch (e) { toast(e.message); }
     // Direktlink für fremde Rechner: …/lernplattform/#/verbinden
