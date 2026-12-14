@@ -80,7 +80,7 @@ details.gebiet > summary { cursor: pointer; padding: .5rem 0; font-weight: 600; 
 h4 { margin: .8rem 0 .2rem; font-size: .95rem; }
 ul.chapters { list-style: none; padding: 0; margin: 0 0 .4rem; }
 ul.chapters li { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; border-bottom: 1px dashed var(--line); }
-ul.chapters li a:not(.mini):not(.mmbtn) { flex: 1; text-decoration: none; color: var(--text); }
+ul.chapters li a:not(.mini):not(.mmbtn):not(.mmcont) { flex: 1; text-decoration: none; color: var(--text); }
 .mini { font-size: .75rem; text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 .4rem; }
 .dots { display: inline-flex; gap: 3px; }
 .dots i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--line); display: inline-block; }
@@ -249,3 +249,7 @@ ul.chapters li a.mmbtn { flex: 0 0 auto; }
 .mmpick input[type=checkbox] { width: 1.05rem; height: 1.05rem; vertical-align: -2px; }
 #mmtitle { width: 100%; max-width: 30rem; }
 .mmpick ul.mmchs { list-style: none; padding-left: 0; }
+/* Eine Mindmap für mehrere Kapitel: nur einmal zeigen */
+h4.skripthead { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+ul.chapters.mmgroup { border-left: 3px solid var(--accent); padding-left: .6rem; }
+ul.chapters li a.mmcont { flex: 0 0 auto; color: var(--accent); text-decoration: none; font-weight: 700; padding: 0 .4rem; }
